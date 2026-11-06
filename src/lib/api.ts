@@ -569,7 +569,7 @@ export const OperationalApi = {
       reasonNotes?: string;
     };
   }) {
-    return postJson<{ orderId: string | null }>('/api/order-items/delete', input);
+    return postJson<{ orderId: string | null; tableId?: string; tableReleased?: boolean }>('/api/order-items/delete', input);
   },
 
   deleteOrderItemModifier(input: {
@@ -1380,7 +1380,7 @@ export const OpsApi = {
     return postJson<{ status: string }>('/api/tables/status', { tableId, status });
   },
 
-  clearTable(tableId: string) {
+  clearTable(tableId: string, onlyIfEmpty = false) {
     return postJson<{
       tableId: string;
       tableNumber: number;
@@ -1389,7 +1389,7 @@ export const OpsApi = {
       closedCustomerTabs: number;
       cancelledPayments: number;
       outstandingBalance: number;
-    }>('/api/tables/clear', { tableId });
+    }>('/api/tables/clear', { tableId, onlyIfEmpty });
   },
 
   openTable(tableId: string, wasAvailable: boolean) {

@@ -1,3 +1,5 @@
+import { releaseEmptyTable } from './release-empty-table.mjs';
+
 const httpError = (message, statusCode) => {
   const error = new Error(message);
   error.statusCode = statusCode;
@@ -9,7 +11,7 @@ export const createClearTableService = ({
   createId,
   getCustomerTabTotalsByTable,
   isSuperAdminSession,
-}) => async ({ tableId }, session) => {
+}) => async ({ tableId, onlyIfEmpty = false }, session) => {
   const safeTableId = String(tableId || '').trim();
   if (!safeTableId) throw httpError('tableId é obrigatório.', 400);
   if (!(await isSuperAdminSession(session))) {
@@ -22,6 +24,14 @@ export const createClearTableService = ({
   });
   const table = tableRes.rows[0];
   if (!table) throw httpError('Mesa não encontrada.', 404);
+
+  if (onlyIfEmpty === true) {
+    const released = await releaseEmptyTable({ db, tableId: safeTableId, session, createId, reason: 'operator_empty_table_release' });
+    if (!released) {
+      throw httpError('Mesa tem pedidos, pagamentos ou comandas pendentes. Confira antes de liberar.', 409);
+    }
+    return { tableId: safeTableId, tableNumber: Number(table.number), status: 'available', closedOrders: 0, closedCustomerTabs: 0, cancelledPayments: 0, outstandingBalance: 0 };
+  }
 
   const [ordersRes, tabsRes, paymentsRes, totals] = await Promise.all([
     db.execute({

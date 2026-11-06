@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { cancelledItemState } from './lib/cancelled-item-state';
 import { pdvPathname, zordonRuntime } from './lib/zordon-runtime';
 import { ProductSchema, SellerSchema } from './lib/schemas';
 import { createId } from './lib/id';
@@ -956,7 +957,7 @@ export const useStore = create<AppState>((set, get) => ({
     if (!targetTableId) return;
 
     try {
-      await OperationalApi.deleteOrderItem({
+      const result = await OperationalApi.deleteOrderItem({
         itemId,
         cancelContext: context ? {
           tableNumber: context.tableNumber,
@@ -970,12 +971,7 @@ export const useStore = create<AppState>((set, get) => ({
         } : undefined
       });
 
-      set((state) => ({
-        tables: state.tables.map(t => t.id === targetTableId ? { ...t, orders: t.orders.filter(o => o.id !== itemId) } : t),
-        kitchenOrders: state.kitchenOrders
-          .map(order => ({ ...order, items: order.items.filter(item => item.id !== itemId) }))
-          .filter(order => order.items.length > 0)
-      }));
+      set(state => cancelledItemState(state, targetTableId, itemId, result.tableReleased));
     } catch (error) {
       const message = getErrorMessage(error);
       get().addNotification(message ? `Erro ao cancelar item: ${message}` : 'Erro ao cancelar item. Tente novamente.', 'error');

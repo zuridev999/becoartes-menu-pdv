@@ -38,6 +38,7 @@ import { createQrAnalyticsService } from './qr-analytics.mjs';
 import { createQrOrderAuditService } from './qr-order-audit.mjs';
 import { createPublicTableStateService, rethrowCustomerTabWriteError, sanitizePublicCustomerSnapshot } from './public-customer-snapshot.mjs';
 import { createClearTableService } from './tables/clear-table-service.mjs';
+import { releaseEmptyTable } from './tables/release-empty-table.mjs';
 import { summarizeInventoryAttention } from './inventory/attention-summary.mjs';
 import { createNotificationServices } from './notifications/service.mjs';
 import { createDeliveryCustomerServices } from './delivery/customer-service.mjs';
@@ -3824,16 +3825,20 @@ const deleteOrderItem = async ({ itemId, cancelContext }, session = null) => {
   if (!itemRow) {
     const existingReversal = await db.execute({
       sql: `
-        SELECT order_id
-        FROM estoque_movimentacoes
-        WHERE order_item_id = ? AND source_item_kind = 'cancel_reversal'
-        ORDER BY created_at DESC
+        SELECT em.order_id, o.table_id
+        FROM estoque_movimentacoes em LEFT JOIN orders o ON o.id = em.order_id
+        WHERE em.order_item_id = ? AND em.source_item_kind = 'cancel_reversal'
+        ORDER BY em.created_at DESC
         LIMIT 1
       `,
       args: [itemId],
     });
+    const tableId = existingReversal.rows[0]?.table_id || null;
+    if (tableId) await ensureTableAccess(tableId, session);
+    const tableReleased = await releaseEmptyTable({ db, tableId, session, createId });
     return {
       orderId: existingReversal.rows[0]?.order_id || null,
+      tableId, tableReleased,
       inventoryReversalCount: 0,
       idempotent: Boolean(existingReversal.rows[0]),
     };
@@ -3971,6 +3976,7 @@ const deleteOrderItem = async ({ itemId, cancelContext }, session = null) => {
     }
   }
 
+  const tableReleased = await releaseEmptyTable({ db, tableId, session, createId });
   void notifyOrderItemCancelled({
     tableNumber: Number(itemRow.table_number || 0),
     itemName: String(itemRow.name || 'Item'),
@@ -3982,7 +3988,7 @@ const deleteOrderItem = async ({ itemId, cancelContext }, session = null) => {
   });
   void dispatchCancellationAlerts();
 
-  return { orderId: orderId || null, inventoryReversalCount: stockMovements.rows.length };
+  return { orderId: orderId || null, inventoryReversalCount: stockMovements.rows.length, tableId, tableReleased };
 };
 
 const deleteOrderItemModifier = createOrderItemModifierCancellation({ db, assertSuperAdminItemCancellation, normalizeText, parseJsonArray, ensureTableAccess: (...args) => ensureTableAccess(...args), resolveOSContext, osTimestamp, createId, bumpCatalogVersion: () => bumpCatalogVersion(), notifyOrderItemCancelled, dispatchCancellationAlerts });

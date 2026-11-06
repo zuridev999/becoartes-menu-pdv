@@ -1399,12 +1399,12 @@ export function PDVView() {
                       <button
                         type="button"
                         onClick={async () => {
-                          const confirmed = window.confirm(`Limpar a Mesa ${managedTable.number}? Isso encerrará pedidos e comandas ativos sem registrar pagamento e ficará auditado como ação do superadmin.`);
+                          const confirmed = window.confirm(`Liberar a Mesa ${managedTable.number}? O sistema só permitirá se não houver pedidos, pagamentos ou comandas pendentes.`);
                           if (!confirmed) return;
                           try {
-                            await OpsApi.clearTable(managedTable.id);
+                            await OpsApi.clearTable(managedTable.id, true);
                             await syncData({ includeCatalog: false });
-                            addNotification('Mesa limpa pelo superadmin.', 'info');
+                            addNotification('Mesa vazia liberada.', 'info');
                             setSelectedTable(null);
                           } catch (error) {
                             addNotification(error instanceof Error ? error.message : 'Não foi possível limpar a mesa.', 'error');
@@ -1412,7 +1412,7 @@ export function PDVView() {
                         }}
                         className="btn-beco py-6 rounded-2xl font-black text-sm bg-rose-500/20 text-rose-400 hover:bg-rose-500/30 sm:col-span-2"
                       >
-                        LIMPAR MESA
+                        LIBERAR MESA VAZIA
                       </button>
                     )}
                   </div>
