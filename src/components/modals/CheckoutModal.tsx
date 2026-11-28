@@ -1,3 +1,4 @@
+import { useCheckoutPaymentDraft } from '../../lib/use-checkout-payment-draft';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Wallet, CreditCard, Banknote, Trash2, CheckCircle2, ChevronRight, Plus, Menu, Printer, Pencil, ChevronDown } from 'lucide-react';
@@ -116,7 +117,18 @@ export function CheckoutModal({ table, onClose, onlineConference = false }: { ta
   const [serviceFeeInputMode, setServiceFeeInputMode] = useState<ServiceFeeInputMode>('percent');
   const [serviceFeePercentInput, setServiceFeePercentInput] = useState(formatPercent(defaultServiceFeePercent).replace('.', ','));
   const [serviceFeeAmountInput, setServiceFeeAmountInput] = useState('');
-  const [discountInput, setDiscountInput] = useState('0');
+  const [savedDiscount, setSavedDiscount] = useState(table.savedDiscount || null);
+  const [savingDiscount, setSavingDiscount] = useState(false);
+  const [discountInput, setDiscountInput] = useState(String(Number(table.savedDiscount?.amount_cents || 0)/100));
+  const discountSnapshotKey = `${table.id}:${table.qrSessionRevision || 1}:${table.savedDiscount?.revision || 0}`;
+  const lastDiscountSnapshotKey = useRef(discountSnapshotKey);
+  useEffect(() => {
+    if (lastDiscountSnapshotKey.current === discountSnapshotKey) return;
+    lastDiscountSnapshotKey.current = discountSnapshotKey;
+    setSavedDiscount(table.savedDiscount || null);
+    setDiscountInput(String(Number(table.savedDiscount?.amount_cents || 0)/100));
+    setDiscountType('fixed');
+  }, [discountSnapshotKey, table.savedDiscount]);
   const discountValue = Math.max(0, parseFlexibleDecimal(discountInput) ?? 0);
   const [showServiceFeeEditor, setShowServiceFeeEditor] = useState(false);
   const [showDiscountEditor, setShowDiscountEditor] = useState(false);
@@ -169,7 +181,8 @@ export function CheckoutModal({ table, onClose, onlineConference = false }: { ta
   const selectedSeller = selectedSellerId === SELF_SERVICE_SELLER.id
     ? SELF_SERVICE_SELLER
     : sellerOptions.find(s => s.id === selectedSellerId);
-  const canApplyDiscount = !onlineConference && can(currentSeller, 'applyDiscount', settings.pdvPermissions, settings.pdvUserPermissions);
+  const isDiscountOwner = currentSeller?.canAuthorizeSavedDiscount === true;
+  const canApplyDiscount = !onlineConference && isDiscountOwner && currentSeller?.osRole === 'super_admin' && can(currentSeller, 'applyDiscount', settings.pdvPermissions, settings.pdvUserPermissions);
   const canEditServiceFee = can(currentSeller, 'editServiceFee', settings.pdvPermissions, settings.pdvUserPermissions);
   const isAdminSeller = currentSeller?.permission === 'admin';
   const canLowerServiceFee = Boolean(currentSeller?.id && currentSeller.status === 'active');
@@ -224,7 +237,18 @@ export function CheckoutModal({ table, onClose, onlineConference = false }: { ta
   const rawDiscountAmount = discountType === 'fixed'
     ? discountValue
     : subtotal * (Math.min(100, Math.max(0, discountValue)) / 100);
-  const discountAmountValue = canApplyDiscount ? roundMoney(Math.min(subtotal + feeValue, Math.max(0, rawDiscountAmount))) : 0;
+  const discountAmountValue = Number(savedDiscount?.amount_cents || 0)/100;
+  const saveDiscount = async (amountCents: number) => {
+    if (savingDiscount) return;
+    setSavingDiscount(true);
+    try {
+      const saved = await OperationalApi.saveTableDiscount({tableId:table.id, sessionRevision:table.qrSessionRevision || 1, amountCents, expectedRevision:savedDiscount?.revision || 0, reason:'Desconto autorizado pelo proprietário'});
+      useStore.setState(state => ({tables:state.tables.map(current => current.id === table.id && current.qrSessionRevision === table.qrSessionRevision ? {...current,savedDiscount:saved} : current)}));
+      setSavedDiscount(saved); setDiscountInput(String(amountCents/100)); setDiscountType('fixed'); setShowDiscountEditor(false);
+      addNotification('Desconto salvo nesta mesa.', 'info');
+    } catch (error) { addNotification(error instanceof Error ? error.message : 'Não foi possível salvar desconto.', 'error'); }
+    finally { setSavingDiscount(false); }
+  };
   const totalBeforeCoupon = calculateBillTotal({ subtotal, serviceFee: feeValue, discount: discountAmountValue });
   const couponAmountValue = roundMoney(Math.min(coupon?.appliedAmount || 0, totalBeforeCoupon));
   const totalFinal = roundMoney(Math.max(0, totalBeforeCoupon - couponAmountValue));
@@ -329,13 +353,8 @@ export function CheckoutModal({ table, onClose, onlineConference = false }: { ta
     }
   };
 
-  const [amountDigits, setAmountDigits] = useState<string>(() => {
-    return Math.round(remaining * 100).toString();
-  });
-
-  useEffect(() => {
-    setAmountDigits(Math.round(remaining * 100).toString());
-  }, [remaining]);
+  const paymentBalanceKey = `${table.id}:${table.qrSessionRevision || 1}:${Math.round(remaining * 100)}`;
+  const [amountDigits, setAmountDigits] = useCheckoutPaymentDraft(paymentBalanceKey, remaining);
 
   useEffect(() => {
     setServiceFeePercentInput(formatPercent(defaultServiceFeePercent).replace('.', ','));
@@ -521,6 +540,8 @@ export function CheckoutModal({ table, onClose, onlineConference = false }: { ta
       subtotal,
       serviceFee: feeValue,
       discount: discountAmountValue,
+      savedDiscountRevision: savedDiscount?.revision || 0,
+      tableSessionRevision: table.qrSessionRevision,
       discountReason,
       couponCode: coupon?.code || '',
       couponAmount: couponAmountValue,
@@ -585,9 +606,10 @@ export function CheckoutModal({ table, onClose, onlineConference = false }: { ta
                       <div className="flex gap-2">
                         <input aria-label="Valor do desconto" type="text" inputMode="decimal" value={discountInput} onChange={event => setDiscountInput(event.target.value.replace(/[^0-9.,]/g, ''))} className="h-11 w-full min-w-0 rounded-xl border border-white/10 bg-black/20 px-3 text-base outline-none focus:border-primary" />
                         <button type="button" aria-label="Alternar desconto entre reais e percentual" onClick={() => setDiscountType(discountType === 'fixed' ? 'percent' : 'fixed')} className="h-11 w-12 shrink-0 rounded-xl border border-white/10 text-sm font-bold text-primary">{discountType === 'fixed' ? 'R$' : '%'}</button>
-                        <button type="button" onClick={() => setShowDiscountEditor(false)} className="h-11 rounded-xl bg-primary/15 px-3 text-sm font-bold text-primary">OK</button>
+
                       </div>
-                      {discountValue > 0 && <button type="button" onClick={() => { setDiscountInput('0'); setShowDiscountEditor(false); }} className="min-h-11 text-xs font-semibold text-rose-300">Remover desconto</button>}
+                      <button type="button" disabled={savingDiscount} onClick={() => saveDiscount(Math.round(rawDiscountAmount*100))} className="min-h-11 px-4 rounded-xl bg-primary text-black font-bold">{savingDiscount ? 'Salvando…' : 'Salvar nesta mesa'}</button>
+                      {discountValue > 0 && <button type="button" disabled={savingDiscount} onClick={() => saveDiscount(0)} className="min-h-11 text-xs font-semibold text-rose-300">Remover desconto</button>}
                     </div>
                   )}
                 </div>

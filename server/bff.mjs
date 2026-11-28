@@ -1,7 +1,11 @@
+import { createDiscountAuthority } from './tables/discount-authority.mjs';
+import {qrDiscountGuards,assertNoPendingQrDiscount} from './tables/qr-discount-guards.mjs';
+import { paymentSnapshotGuards } from './tables/payment-snapshot-guards.mjs';
 import { createDeliveryCommerce, deliveryCommerceSchema } from './delivery/commerce.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createSavedDiscountService, formatSavedDiscount } from './tables/saved-discount.mjs';
 import { createClient } from '@libsql/client';
 import { runSchemaMigrations } from './migrations/schema.mjs';
 import { createApiHandler } from './routes/api-router.mjs';
@@ -2310,7 +2314,7 @@ const getCustomerTabTotalsByTable = async (tableIds = []) => {
   const uniqueTableIds = [...new Set(tableIds.filter(Boolean).map(String))];
   if (!uniqueTableIds.length) return {};
   const placeholders = uniqueTableIds.map(() => '?').join(',');
-  const [ordersRes, paymentsRes] = await Promise.all([
+  const [ordersRes, paymentsRes, discountsRes] = await Promise.all([
     db.execute({
       sql: `
         SELECT table_id, COALESCE(SUM(total), 0) AS total
@@ -2329,6 +2333,7 @@ const getCustomerTabTotalsByTable = async (tableIds = []) => {
       `,
       args: uniqueTableIds,
     }),
+    db.execute({sql:`SELECT t.id,COALESCE(d.amount_cents,0) amount_cents FROM tables t LEFT JOIN table_session_discounts d ON d.table_id=t.id AND d.session_revision=COALESCE(t.qr_session_revision,1) WHERE t.id IN (${placeholders}) AND t.status!='available'`,args:uniqueTableIds}),
   ]);
   const totals = {};
   uniqueTableIds.forEach((id) => { totals[id] = { orders: 0, payments: 0, balance: 0 }; });
@@ -2342,8 +2347,9 @@ const getCustomerTabTotalsByTable = async (tableIds = []) => {
     totals[tableId] = totals[tableId] || { orders: 0, payments: 0, balance: 0 };
     totals[tableId].payments = Number(row.total || 0);
   });
+  discountsRes.rows.forEach(row=>{ if(totals[String(row.id)]) totals[String(row.id)].discount=Number(row.amount_cents)/100; });
   Object.values(totals).forEach((total) => {
-    total.balance = Number(Math.max(0, total.orders - total.payments).toFixed(2));
+    total.balance = Number(Math.max(0, total.orders - total.payments - (total.discount||0)).toFixed(2));
   });
   return totals;
 };
@@ -2366,6 +2372,9 @@ const sanitizeCustomerTab = (row, totals = null) => {
   };
 };
 
+const canAuthorizeSavedDiscount = createDiscountAuthority({db,companyId:OS_EMPRESA_ID,authorizedUserId:process.env.PDV_DISCOUNT_OWNER_USER_ID});
+const savedDiscounts = createSavedDiscountService({db,isOwner:canAuthorizeSavedDiscount,assertNoPendingQr:assertNoPendingQrDiscount});
+const saveTableDiscount = async (data,session) => { if(lioService) await lioService.assertUnlocked(String(data.tableId),session); return formatSavedDiscount(await savedDiscounts.save(data,session)); };
 const getTables = async () => {
   const tableRes = await db.execute("SELECT * FROM tables ORDER BY CAST(number AS INTEGER) ASC");
 
@@ -2405,7 +2414,10 @@ const getTables = async () => {
     tabsByTable[tableId] = sanitizeCustomerTab(row, tabTotals[tableId]);
   });
 
+  const savedDiscountRows = (await db.execute(`SELECT d.table_id, d.amount_cents, d.revision FROM table_session_discounts d JOIN tables t ON t.id=d.table_id AND COALESCE(t.qr_session_revision,1)=d.session_revision WHERE t.status!='available'`)).rows;
+  const discountByTable = Object.fromEntries(savedDiscountRows.map(row=>[row.table_id,row]));
   return tableRes.rows.map((row) => ({
+    savedDiscount: formatSavedDiscount(discountByTable[row.id]),
     id: row.id,
     number: Number(row.number),
     status: row.status,
@@ -2725,7 +2737,7 @@ const login = async ({ pin, sellerId, view, terminalId, terminalPublicKey, termi
     }
 
     return {
-      seller: safeSeller,
+      seller: { ...safeSeller, canAuthorizeSavedDiscount: await canAuthorizeSavedDiscount(safeSeller).catch(() => false) },
       sessionToken: createSessionToken(safeSeller, { trustedTerminalId }),
     };
   }
@@ -3990,6 +4002,8 @@ const deleteOrderItem = async ({ itemId, cancelContext }, session = null) => {
 
   return { orderId: orderId || null, inventoryReversalCount: stockMovements.rows.length, tableId, tableReleased };
 };
+
+
 
 const deleteOrderItemModifier = createOrderItemModifierCancellation({ db, assertSuperAdminItemCancellation, normalizeText, parseJsonArray, ensureTableAccess: (...args) => ensureTableAccess(...args), resolveOSContext, osTimestamp, createId, bumpCatalogVersion: () => bumpCatalogVersion(), notifyOrderItemCancelled, dispatchCancellationAlerts });
 const deleteOrderItemProduct = createOrderItemProductCancellation({ db, assertSuperAdminItemCancellation, normalizeText, parseJsonArray, ensureTableAccess: (...args) => ensureTableAccess(...args), osTimestamp, bumpCatalogVersion: () => bumpCatalogVersion(), notifyOrderItemCancelled, dispatchCancellationAlerts });
@@ -6416,24 +6430,34 @@ const formatTablePayment = (row) => ({
   createdAt: row.created_at || new Date().toISOString(),
 });
 
-const getActiveTablePaymentBalance = async (tableId) => {
-  const [items, settings, paymentsRes] = await Promise.all([
-    getActiveOrderItemsForTable(tableId),
-    getSettings(),
+const getActiveTablePaymentBalance = async (tableId, includeGuardSnapshot = false) => {
+  const [itemsRes, settingsRes, paymentsRes] = await Promise.all([
+    db.execute({sql:`SELECT oi.id,oi.order_id,oi.quantity,oi.price_at_time,oi.selected_modifiers FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE o.table_id=? AND o.status!='closed' ORDER BY oi.id`,args:[tableId]}),
+    db.execute("SELECT value FROM app_settings WHERE key='settings'"),
     db.execute({
       sql: "SELECT COALESCE(SUM(amount), 0) AS total FROM table_payments WHERE table_id = ? AND status = 'active'",
       args: [tableId],
     }),
   ]);
-  const subtotalCents = items.reduce((sum, item) => sum + moneyToCents(getOrderItemLineTotal(item), 'table.subtotal'), 0);
+  const paymentItemSnapshot = itemsRes.rows;
+  const settingsSnapshot = String(settingsRes.rows[0]?.value || '');
+  const settings = parseJsonObject(settingsSnapshot);
+  const subtotalCents = paymentItemSnapshot.reduce((sum, item) => sum + moneyToCents(getOrderItemLineTotal({price:Number(item.price_at_time),quantity:Number(item.quantity),selectedModifiers:parseJsonArray(item.selected_modifiers)}), 'table.subtotal'), 0);
   const serviceFeePercent = clampServiceFeePercent(Number(settings?.serviceTax ?? MAX_SERVICE_FEE_PERCENT));
   const serviceFeeCents = Math.round(subtotalCents * (serviceFeePercent / 100));
   const paidCents = moneyToCents(paymentsRes.rows[0]?.total || 0, 'tablePayments.total');
+  const authorizedDiscount = await savedDiscounts.read(tableId);
+  const authorizedDiscountCents = Number(authorizedDiscount?.amount_cents || 0);
+  const paymentSession = (await db.execute({sql:'SELECT qr_session_revision FROM tables WHERE id=?',args:[tableId]})).rows[0];
   return {
     subtotalCents,
     serviceFeeCents,
     paidCents,
-    balanceCents: Math.max(0, subtotalCents + serviceFeeCents - paidCents),
+    discountCents: authorizedDiscountCents,
+    discountRevision: Number(authorizedDiscount?.revision||0),
+    tableSessionRevision: Number(paymentSession?.qr_session_revision||1),
+    ...(includeGuardSnapshot ? {paymentItemSnapshot,settingsSnapshot} : {}),
+    balanceCents: Math.max(0, subtotalCents + serviceFeeCents - authorizedDiscountCents - paidCents),
   };
 };
 
@@ -6476,12 +6500,15 @@ const createTablePayment = async (data, session) => {
     return { payment: formatTablePayment(existingPayment), idempotent: true };
   }
 
-  const { balanceCents } = await getActiveTablePaymentBalance(tableId);
+  const { balanceCents, paidCents, discountRevision, tableSessionRevision, paymentItemSnapshot, settingsSnapshot } = await getActiveTablePaymentBalance(tableId,true);
   if (amountCents > balanceCents) {
     throw new Error(`Pagamento parcial maior que o saldo aberto da mesa (${formatMoneyBRL(centsToMoney(balanceCents))}).`);
   }
 
-  await db.batch([
+  const itemGuards=paymentSnapshotGuards({key:"payment:"+id,tableId,items:paymentItemSnapshot,settingsSnapshot});
+  try { await db.batch([
+    ...itemGuards.checks,
+    {sql:`INSERT INTO discount_close_guards(id,valid) SELECT ?, CASE WHEN EXISTS(SELECT 1 FROM tables WHERE id=? AND status!='available' AND COALESCE(qr_session_revision,1)=?) AND COALESCE((SELECT revision FROM table_session_discounts WHERE table_id=? AND session_revision=?),0)=? AND ROUND(COALESCE((SELECT SUM(amount) FROM table_payments WHERE table_id=? AND status='active'),0)*100)=? THEN 1 ELSE 0 END`,args:['payment:'+id,tableId,tableSessionRevision,tableId,tableSessionRevision,discountRevision,tableId,paidCents]},
     {
       sql: `
         INSERT INTO table_payments
@@ -6500,7 +6527,12 @@ const createTablePayment = async (data, session) => {
         createdAt,
       ],
     },
-  ], 'write');
+    {sql:'DELETE FROM discount_close_guards WHERE id=?',args:['payment:'+id]},
+    ...itemGuards.cleanup,
+  ], 'write'); } catch(error) {
+    if (/CHECK constraint failed: valid/i.test(String(error?.message))) throw Object.assign(new Error('Conta alterada durante o lançamento. Atualize e confira o saldo antes de tentar novamente.'),{statusCode:409});
+    throw error;
+  }
 
   const rowRes = await db.execute({
     sql: "SELECT id, table_id, table_number, seller_id, seller_name, method, amount, status, strftime('%Y-%m-%dT%H:%M:%SZ', created_at) as created_at FROM table_payments WHERE id = ? LIMIT 1",
@@ -7615,6 +7647,27 @@ const closeBillWithInventorySync = async (data, session = null) => {
   const subtotalCents = moneyToCents(data.subtotal || 0, 'subtotal');
   const serviceFeeCents = moneyToCents(data.serviceFee || 0, 'serviceFee');
   const discountCents = moneyToCents(data.discount || 0, 'discount');
+  const closeItemSnapshot = (await db.execute({sql:`SELECT oi.id,oi.order_id,oi.quantity,oi.price_at_time,oi.selected_modifiers FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE o.table_id=? AND o.status!='closed' ORDER BY oi.id`,args:[tableId]})).rows;
+  const canonicalSubtotalCents = closeItemSnapshot.reduce((sum,row)=>sum+moneyToCents(getOrderItemLineTotal({price:Number(row.price_at_time),quantity:Number(row.quantity),selectedModifiers:parseJsonArray(row.selected_modifiers)}),'subtotal'),0);
+  if (subtotalCents !== canonicalSubtotalCents) throw Object.assign(new Error('Os itens ou valores mudaram. Reabra a mesa antes de fechar.'),{statusCode:409});
+  const savedDiscount = await savedDiscounts.read(tableId);
+  const discountSession = (await db.execute({sql:'SELECT status,qr_session_revision FROM tables WHERE id=?',args:[tableId]})).rows[0];
+  const discountSessionRevision = Number(data.tableSessionRevision);
+  if (!Number.isSafeInteger(discountSessionRevision) || discountSessionRevision < 1) {
+    throw Object.assign(new Error('Atualize o PDV e reabra a mesa antes de fechar.'),{statusCode:409});
+  }
+  if (discountSessionRevision !== Number(discountSession?.qr_session_revision || 1)) {
+    throw Object.assign(new Error('A sessão da mesa mudou. Reabra a mesa antes de fechar.'),{statusCode:409});
+  }
+  if (discountSession?.status === 'available' && Number(data.savedDiscountRevision || 0)>0) {
+    const duplicate = await findRecentDuplicateClosedBill(data,30);
+    if (duplicate) return {skipped:true,integrationId:String(duplicate.id),closedBill:null,inventorySync:null};
+  }
+  const savedDiscountRevision = Number(savedDiscount?.revision || 0);
+  if (discountCents !== Number(savedDiscount?.amount_cents || 0) || Number(data.savedDiscountRevision || 0) !== savedDiscountRevision) {
+    throw Object.assign(new Error('Desconto mudou. Atualize a mesa e salve a autorização antes de fechar.'),{statusCode:409});
+  }
+  data.discountReason = savedDiscount?.reason || '';
   const couponCode = normalizeCouponCode(data.couponCode || '');
   const couponBenefit = normalizeCouponBenefit(data.couponBenefit || '');
   let couponCents = moneyToCents(data.couponAmount || 0, 'couponAmount');
@@ -7657,9 +7710,7 @@ const closeBillWithInventorySync = async (data, session = null) => {
     requirePermission(session, 'editServiceFee', settings);
   }
 
-  if (discountCents > 0) {
-    requirePermission(session, 'applyDiscount', settings);
-  }
+  // Cashier may consume an unchanged owner-authorized grant, but cannot create one here.
 
   const activeOrderItems = await getActiveOrderItemsForTable(tableId);
   let couponRow = null;
@@ -8091,6 +8142,15 @@ const closeBillWithInventorySync = async (data, session = null) => {
       ],
     });
 
+    // Assertion inside the same write batch prevents a stale grant being consumed.
+    batch.unshift({sql:`INSERT INTO discount_close_guards(id,valid) SELECT ?, CASE WHEN EXISTS(SELECT 1 FROM tables WHERE id=? AND COALESCE(qr_session_revision,1)=?) AND COALESCE((SELECT revision FROM table_session_discounts WHERE table_id=? AND session_revision=?),0)=? THEN 1 ELSE 0 END`,args:[integrationId,tableId,discountSessionRevision,tableId,discountSessionRevision,savedDiscountRevision]});
+    batch.unshift({sql:`INSERT INTO discount_close_guards(id,valid) SELECT ?, CASE WHEN (SELECT count(*) FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE o.table_id=? AND o.status!='closed')=? THEN 1 ELSE 0 END`,args:[integrationId+':items-count',tableId,closeItemSnapshot.length]});
+    for (const item of closeItemSnapshot) {
+      const key=integrationId+':item:'+item.id;
+      batch.unshift({sql:`INSERT INTO discount_close_guards(id,valid) SELECT ?, CASE WHEN EXISTS(SELECT 1 FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE oi.id=? AND oi.order_id=? AND o.table_id=? AND o.status!='closed' AND oi.quantity=? AND oi.price_at_time=? AND COALESCE(oi.selected_modifiers,'')=?) THEN 1 ELSE 0 END`,args:[key,item.id,item.order_id,tableId,item.quantity,item.price_at_time,item.selected_modifiers||'']});
+      batch.push({sql:'DELETE FROM discount_close_guards WHERE id=?',args:[key]});
+    }
+    batch.push({sql:'DELETE FROM discount_close_guards WHERE id IN (?,?)',args:[integrationId,integrationId+':items-count']});
     await db.batch(batch, 'write');
     if (result.movementCount > 0) await bumpCatalogVersion();
     if (initialInventoryStatus === 'pending_inventory') {
@@ -8528,6 +8588,8 @@ const createCustomerTabPaymentLink = async ({
 
 const qrPayments = createQrPaymentServices({
   db, getItems: getCustomerTabOrderItems, getSettings, getPublicKey: getPagBankPublicKey,
+  getCanonicalBalance: tableId=>getActiveTablePaymentBalance(tableId,true),
+  snapshotGuards: qrDiscountGuards,
   token: PAGBANK_TOKEN, apiBase: PAGBANK_API_BASE_URL, notificationUrl: PAGBANK_NOTIFICATION_URL,
   provider: process.env.QR_PAYMENTS_PROVIDER || "disabled", localDatabase: isLocalLibsqlUrl,
   maxAmountCents: isLocalLibsqlUrl && process.env.QR_PAYMENT_MAX_CENTS ? Number(process.env.QR_PAYMENT_MAX_CENTS) : Infinity,
@@ -8676,6 +8738,7 @@ const handlers = createRouteHandlers({
   createOsUserAsSeller,
   createServiceRequest,
   createTableAccessToken,
+  saveTableDiscount,
   createTablePayment,
   deleteCategory,
   deleteModifierGroup,

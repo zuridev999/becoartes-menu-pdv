@@ -90,7 +90,9 @@ export interface OrderItem {
 
 export type ProductionDispatchTargets = { kitchen: boolean; bar: boolean };
 
+export interface SavedDiscount { amount_cents: number; revision: number; }
 export interface Table {
+  savedDiscount?: SavedDiscount | null;
   id: string;
   nickname?: string;
   number: number;
@@ -159,6 +161,8 @@ export interface ServiceRequest {
 }
 
 export interface ClosedBill {
+  savedDiscountRevision?: number;
+  tableSessionRevision?: number;
   id: string;
   tableId: string;
   tableNumber: number;
@@ -247,6 +251,7 @@ export interface Seller {
   role: 'garçom' | 'atendente' | 'gerente' | 'outro';
   permission: 'admin' | 'manager' | 'operator' | 'standard' | 'restricted';
   source?: 'os' | 'pdv';
+  canAuthorizeSavedDiscount?: boolean;
   osRole?: string;
   allowRemote?: boolean;
   canSellInPdv?: boolean;

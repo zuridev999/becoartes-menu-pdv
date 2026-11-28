@@ -479,7 +479,7 @@ export const CustomerTabApi = {
 
 export type QrPaymentContext = { tableId: string; tableNumber?: number; customerTabContext?: CustomerTabOrderContext };
 export type QrPaymentIntent = { id: string; method: 'pix' | 'credit'; amount: number; status: string; expiresAt: string; needsReview: boolean; instructions: { qrCodeText?: string; expiresAt?: string } };
-export type QrPaymentSummary = { enabled: boolean; environment: 'simulator' | 'sandbox' | 'production'; testLimit: number | null; methods: string[]; applePay: boolean; subtotal: number; serviceFee: number; paid: number; total: number; balance: number; intent: QrPaymentIntent | null };
+export type QrPaymentSummary = { otherIntents?: QrPaymentIntent[]; enabled: boolean; environment: 'simulator' | 'sandbox' | 'production'; testLimit: number | null; methods: string[]; applePay: boolean; subtotal: number; serviceFee: number; discount: number; paid: number; total: number; balance: number; intent: QrPaymentIntent | null };
 const qrPaymentContext = (input: QrPaymentContext) => ({
   tableId: input.tableId, tableNumber: input.tableNumber, origin: 'qr',
   publicAccessToken: getPublicTableAccessToken(input.customerTabContext?.sourceTableId || input.tableId, 'qr'),
@@ -556,6 +556,8 @@ export const OperationalApi = {
       }));
   },
 
+
+
   deleteOrderItem(input: {
     itemId: string;
     cancelContext?: {
@@ -613,6 +615,9 @@ export const OperationalApi = {
       }));
   },
 
+  saveTableDiscount(input: {tableId:string; sessionRevision:number; amountCents:number; expectedRevision:number; reason:string}) {
+    return postJson<import('../types').SavedDiscount>('/api/tables/discount',input);
+  },
   createTablePayment(input: {
     id?: string;
     tableId: string;

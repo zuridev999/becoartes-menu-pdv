@@ -23,6 +23,7 @@ const env = {
   BFF_SESSION_SECRET: 'critical-backend-test-secret',
   OS_EMPRESA_ID: 'empresa_test',
   OS_SYSTEM_USER_ID: 'user_test',
+  PDV_DISCOUNT_OWNER_USER_ID: 'owner_test',
   CASH_SANDBOX_MODE: '1',
   HEALTH_DB_TIMEOUT_MS: '1000',
   ALLOWED_OPERATION_IPS: '10.0.0.5',
@@ -228,6 +229,8 @@ try {
   await ownerFixtureDb.execute("INSERT INTO users(id,empresa_id,nome,email,role,ativo,pin,is_operador,permitir_acesso_remoto,pdv_sell_enabled) VALUES ('owner_test','empresa_test','Owner Test','owner@localhost','super_admin',1,'8642',1,1,1)");
   ownerFixtureDb.close();
   const owner = await login('8642');
+  assert.equal(owner.seller.canAuthorizeSavedDiscount, true);
+  assert.equal(cashier.seller.canAuthorizeSavedDiscount, false);
   await post('/api/catalog/modifier-group', {group: {id: 'forbidden_new_group', name: 'Forbidden', modifiers: []}}, admin.sessionToken, 403);
   assert.equal((await getScalar("SELECT count(*) n FROM modifier_groups WHERE id='forbidden_new_group'")).n, 0);
 
@@ -877,7 +880,12 @@ try {
   assert.equal(validatedIdentificationCoupon.data.coupon.appliedAmount, 0, 'identificação não pode alterar o valor da conta');
   assert.equal(validatedIdentificationCoupon.data.coupon.selectedBenefit, 'identification');
 
+  const identificationFixture = createClient({url:dbUrl});
+  await identificationFixture.batch(["INSERT INTO orders(id,table_id,status,total) VALUES('identification_order','3','pending',100)","INSERT INTO order_items(id,order_id,product_id,quantity,price_at_time,selected_modifiers) VALUES('identification_item','identification_order','unlinked_test',1,100,'[]')"]);
+  identificationFixture.close();
+  const identificationSession = await getScalar("SELECT qr_session_revision FROM tables WHERE id='3'");
   const identificationClosePayload = {
+    tableSessionRevision: Number(identificationSession.qr_session_revision||1),
     tableId: '3',
     tableNumber: 3,
     sellerId: 'seller_test',
@@ -900,18 +908,34 @@ try {
   assert.equal(Number(identificationBill.coupon_amount), 0, 'identificação não deve criar desconto');
   assert.equal(identificationBill.coupon_benefit, 'identification');
 
+  const discountTable = await getScalar("SELECT qr_session_revision FROM tables WHERE id='1'");
+  const grantInput = {tableId:'1',sessionRevision:Number(discountTable.qr_session_revision||1),amountCents:599,expectedRevision:0,reason:'Ajuste teste proprietário'};
+  await post('/api/tables/discount',grantInput,admin.sessionToken,403);
+  const grant = await post('/api/tables/discount',grantInput,owner.sessionToken);
+  assert.equal(grant.data.amount_cents,599);
+  assert.equal((await getScalar("SELECT count(*) n FROM table_session_discounts WHERE table_id!='1'")).n,0);
+  await post('/api/tables/discount',grantInput,owner.sessionToken,409);
+  await post('/api/tables/discount',{...grantInput,amountCents:0,expectedRevision:1},admin.sessionToken,403);
+  const closeFixtureDb=createClient({url:dbUrl});
+  const closeFixtureItems=(await closeFixtureDb.execute("SELECT oi.* FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE o.table_id='1' AND o.status!='closed'")).rows;
+  closeFixtureDb.close();
+  const actualCloseSubtotal=Number(closeFixtureItems.reduce((sum,row)=>sum+Number(row.quantity)*(Number(row.price_at_time)+JSON.parse(row.selected_modifiers||'[]').reduce((m,x)=>m+Number(x.price||0),0)),0).toFixed(2));
+  const actualCloseFee=Number((actualCloseSubtotal*.1).toFixed(2));
+  const actualCloseTotal=Number((actualCloseSubtotal+actualCloseFee-5.99).toFixed(2));
   const closePayload = {
+    savedDiscountRevision:1,
+    tableSessionRevision:Number(discountTable.qr_session_revision||1),
     tableId: '1',
     tableNumber: 1,
     sellerId: 'seller_test',
     sellerName: 'Vendedor Teste',
-    subtotal: 100,
-    serviceFee: 10,
-    discount: 0,
-    total: 110,
+    subtotal: actualCloseSubtotal,
+    serviceFee: actualCloseFee,
+    discount: 5.99,
+    total: actualCloseTotal,
     payments: [
       { id: 'partial_1', method: 'credit', amount: 40 },
-      { id: 'close_payment_1', method: 'credit', amount: 70 },
+      { id: 'close_payment_1', method: 'credit', amount: Number((actualCloseTotal-40).toFixed(2)) },
     ],
   };
   const closed = await post('/api/bills/close', closePayload, admin.sessionToken);
@@ -919,9 +943,7 @@ try {
   assert.equal(closed.data.skipped, false);
   assert.ok(closed.data.closedBill?.id);
 
-  const closeRetry = await post('/api/bills/close', closePayload, admin.sessionToken);
-  assert.equal(closeRetry.ok, true);
-  assert.equal(closeRetry.data.skipped, true, 'duplicate close should be skipped');
+  await post('/api/bills/close', closePayload, admin.sessionToken,409); // consumed physical session must not close a later attendance
 
   const afterCloseStock = await getScalar("SELECT quantidade_atual FROM estoque_produtos WHERE id = 'stock_test'");
   assert.equal(Number(afterCloseStock.quantidade_atual), 9, 'close retry must not decrement stock again');
@@ -981,6 +1003,7 @@ try {
   const appliedPayment = await getScalar("SELECT status, applied_closed_bill_id FROM table_payments WHERE id = 'partial_1'");
   assert.equal(appliedPayment.status, 'applied', 'partial payment should be applied after close');
   assert.ok(appliedPayment.applied_closed_bill_id, 'partial payment should point to closed bill');
+
 
   console.log(JSON.stringify({
     ok: true,

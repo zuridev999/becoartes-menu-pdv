@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { resolveCheckoutAmountDigits as resolve } from '../src/lib/checkout-payment-draft.ts';
+assert.equal(resolve(null,'14:1:3810',38.10),'3810');
+const partial = {key:'14:1:3810',digits:'1000'};
+assert.equal(resolve(partial,'14:1:3810',38.10),'1000');
+assert.equal(resolve(partial,'15:1:2937',29.37),'2937');
+assert.equal(resolve(partial,'14:2:3810',38.10),'3810');
+assert.equal(resolve(partial,'14:1:3710',37.10),'3710');
+assert.equal(resolve(null,'14:1:3810',38.10),'3810');
+assert.equal(resolve(partial,'14:1:0',0),'0');
+console.log('PASS checkout payment draft: table/session/balance isolation, partial edit, reopen, discount and zero balance');

@@ -115,6 +115,7 @@ export function QrPaymentPanel({ context, onPaid, expanded, onExpand, onBack }: 
       <p id="qr-payment-cpf-notice" className="text-sm leading-relaxed text-zinc-300">{t('paymentCpfNotice')}</p>
       <AccountStaffActions context={context} machineOnly />
     </>}
+    {summary.otherIntents?.map(other=><p key={other.id} role="status" className="rounded-xl bg-amber-400/15 p-3 text-sm text-amber-200">{t(other.status === 'review' ? 'paymentReview' : 'paymentWaiting')} {formatCurrency(other.amount,locale)}</p>)}
     {summary.environment !== 'production' && <p className="rounded-xl bg-amber-400/15 p-3 text-sm text-amber-200">{t(summary.environment === 'simulator' ? 'paymentSimulator' : 'paymentSandbox')}</p>}
     {error && <p role="alert" className="rounded-xl bg-rose-500/15 p-3 text-sm text-rose-200">{t(error)}</p>}
     {intent?.status === 'paid' ? <div role="status" className="space-y-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 text-emerald-300"><CheckCircle2 size={32} /><p className="text-xl font-bold">{t('paymentConfirmed')}</p><p>{t('paymentConfirmedDetail', { amount: formatCurrency(intent.amount, locale) })}</p></div>

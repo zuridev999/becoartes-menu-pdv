@@ -100,6 +100,7 @@ export const PERMISSION_BY_ROUTE = Object.freeze({
   'GET /api/cash/closure-counts': 'viewSalesTotals',
   'POST /api/shifts/open': 'manageShifts',
   'POST /api/shifts/close': 'manageShifts',
+  'POST /api/tables/discount': 'applyDiscount',
   'POST /api/table-payments': 'launchPayment',
   'POST /api/table-payments/cancel': 'cancelPayment',
   'POST /api/coupons/create': 'manageCoupons',

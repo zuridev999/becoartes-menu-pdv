@@ -39,9 +39,9 @@ export function buildOrderItems(selections, products, orderId) {
       selectedModifiers: modifiers, notes: String(line.notes || '').slice(0, 300) };
   });
 }
-export const orderFingerprint = (table) => digest((table.orders || []).map(i => ({
+export const orderFingerprint = (table) => digest({session:table.qrSessionRevision,discount:table.savedDiscount,items:(table.orders || []).map(i => ({
   id: i.id, orderId: i.orderId, productId: i.productId, quantity: i.quantity, price: i.price, modifiers: i.selectedModifiers,
-})).sort((a,b) => a.id.localeCompare(b.id)));
+})).sort((a,b) => a.id.localeCompare(b.id))});
 export function receipt(table, quote) {
   const lines = ['BECOARTES', 'CONFERENCIA DE CONTA', 'NAO E DOCUMENTO FISCAL', `Mesa ${table.number}`, '--------------------------------'];
   for (const i of table.orders || []) {
@@ -50,7 +50,7 @@ export function receipt(table, quote) {
     for (const m of i.selectedModifiers || []) lines.push(`  ${m.name}`);
   }
   lines.push('--------------------------------', `Subtotal: ${money(quote.subtotalCents)}`, `Servico: ${money(quote.serviceFeeCents)}`,
-    `Total: ${money(quote.subtotalCents + quote.serviceFeeCents)}`, `Pago: ${money(quote.paidCents)}`, `Restante: ${money(quote.balanceCents)}`, '\n\n');
+    `Desconto: ${money(quote.discountCents || 0)}`, `Total: ${money(quote.subtotalCents + quote.serviceFeeCents - (quote.discountCents || 0))}`, `Pago: ${money(quote.paidCents)}`, `Restante: ${money(quote.balanceCents)}`, '\n\n');
   return lines.join('\n');
 }
 // Only authoritative REST data, never the URI callback, can authorize settlement.

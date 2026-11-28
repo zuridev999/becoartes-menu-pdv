@@ -242,8 +242,9 @@ export function createLioService({ db, pdv, secret, cielo = createCieloClient(),
         await assertUnlocked(data.tableId);
         if(q.fingerprint!==data.fingerprint || q.balanceCents!==0 || !q.table.orders.length) fail('Conta mudou ou ainda tem saldo. Atualize.',409);
         await pdv.closeBillWithInventorySync({tableId:q.table.id,tableNumber:q.table.number,sellerId:actor.id,sellerName:actor.name,
-          subtotal:q.subtotalCents/100,serviceFee:q.serviceFeeCents/100,total:(q.subtotalCents+q.serviceFeeCents)/100,
-          discount:0,couponAmount:0,payments:(q.table.payments||[]).filter(p=>p.status==='active').map(p=>({id:p.id,method:p.method,amount:p.amount}))},actor);
+          subtotal:q.subtotalCents/100,serviceFee:q.serviceFeeCents/100,total:(q.subtotalCents+q.serviceFeeCents-Number(q.discountCents||0))/100,
+          tableSessionRevision:q.table.qrSessionRevision,savedDiscountRevision:q.table.savedDiscount?.revision||0,
+          discount:Number(q.discountCents||0)/100,couponAmount:0,payments:(q.table.payments||[]).filter(p=>p.status==='active').map(p=>({id:p.id,method:p.method,amount:p.amount}))},actor);
         await audit(actor.id,device.id,'table_closed',q.table.id);
         return {ok:true,closed:true};
       });

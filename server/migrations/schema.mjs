@@ -1,3 +1,4 @@
+import { discountSchema, discountAuditSchema } from '../tables/saved-discount.mjs';
 import { createHash } from 'node:crypto';
 import { qrPaymentSchema, qrPaymentActiveIndex } from '../payments/qr-payments.mjs';
 
@@ -11,6 +12,7 @@ const addColumn = (table, column, definition) => ({
 const executeSql = (sql) => ({ type: 'execute_sql', sql });
 
 export const SCHEMA_MIGRATIONS = [
+  {id:'20261115_0001_saved_table_discount', description:'Owner grant scoped to physical table session', steps:[executeSql(discountSchema),executeSql(discountAuditSchema),executeSql("CREATE TABLE IF NOT EXISTS discount_close_guards(id TEXT PRIMARY KEY, valid INTEGER NOT NULL CHECK(valid=1))")]},
   {
     id: '20261031_0001_artisanal_external_preparation',
     description: 'Track externally prepared menu items and their per-sale partner cost without fictitious stock.',

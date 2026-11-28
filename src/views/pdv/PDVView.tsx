@@ -1957,9 +1957,10 @@ export function PDVView() {
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
+      <>
         {showCheckout && selectedTable && managedTable && canAccessTable(managedTable) && (
           <CheckoutModal 
+            key={`${managedTable.id}:${managedTable.qrSessionRevision || 1}:${currentSeller?.id || ''}`}
             table={managedTable || selectedTable} 
             onlineConference={onlineConference}
             onClose={() => {
@@ -1969,7 +1970,7 @@ export function PDVView() {
             }} 
           />
         )}
-      </AnimatePresence>
+      </>
 
       {/* MODAL DE DETALHES DA SOLICITAÇÃO */}
       <AnimatePresence>

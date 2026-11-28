@@ -123,7 +123,7 @@ const services = new Proxy({}, {
 });
 const handlers = createRouteHandlers(services);
 
-assert.equal(Object.keys(handlers).length, 120, 'route registry lost or duplicated operational endpoints');
+assert.equal(Object.keys(handlers).length, 121, 'route registry lost or duplicated operational endpoints');
 for (const route of [
   'GET /api/delivery/settings',
   'POST /api/delivery/settings',

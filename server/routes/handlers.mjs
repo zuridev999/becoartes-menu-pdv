@@ -99,6 +99,7 @@ export const createRouteHandlers = (services) => ({
   'POST /api/zuri/cancellation/commit': async (body, context) => services.commitZuriCancellation(body, context.req),
   'POST /api/zuri/table-merge/lookup': async (body, context) => services.lookupZuriTableMerge(body, context.req),
   'POST /api/zuri/table-merge/commit': async (body, context) => services.commitZuriTableMerge(body, context.req),
+  'POST /api/tables/discount': async (body, context) => services.saveTableDiscount(body, context.session),
   'POST /api/table-payments': async (body, context) => services.createTablePayment(body, context.session),
   'POST /api/table-payments/cancel': async (body, context) => services.cancelTablePayment(body, context.session),
   'GET /api/coupons/list': async () => services.listCoupons(),
