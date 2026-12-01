@@ -164,6 +164,11 @@ try {
   await assert.rejects(execute(payment), { code: 'pdv_terminal_payment_pending' });
   await raw.execute("DELETE FROM lio_intents WHERE id='blocked'");
   const paid = await execute(payment);
+  assert.equal(paid.result.paymentId, 'partial');
+  assert.equal(
+    (await query('SELECT action FROM audit_logs WHERE id=?', [paid.result.nativeAuditIds[0]])).action,
+    'partial_payment_cancelled',
+  );
   assert.equal((await query("SELECT status FROM table_payments WHERE id='partial'")).status, 'cancelled');
   assert.equal((await execute(payment)).receiptId, paid.receiptId);
   await assert.rejects(execute(cmd('cancel_partial_payment', 'p', { paymentId: 'locked' })), {
@@ -181,6 +186,12 @@ try {
   await assert.rejects(execute(whole, { permissions: ['cancelTableItem'] }), { statusCode: 403 });
   await assert.rejects(execute(whole, { empresaId: 'b' }), { statusCode: 403 });
   const removed = await execute(whole);
+  assert.equal(removed.result.itemId, 'iwhole');
+  assert.equal(
+    (await query('SELECT author_id FROM audit_logs WHERE id=?', [removed.result.nativeAuditIds[0]]))
+      .author_id,
+    'jax',
+  );
   assert.equal(removed.result.inventoryReversalCount, 2);
   assert.equal((await execute(whole)).replayed, true);
   assert.equal((await query("SELECT count(*) n FROM order_items WHERE id='iwhole'")).n, 0);

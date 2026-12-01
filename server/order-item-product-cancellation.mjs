@@ -13,7 +13,7 @@ const comparableName = (value) => String(value || '')
 export const createOrderItemProductCancellation = ({
   db, assertSuperAdminItemCancellation, ensureTableAccess, parseJsonArray,
   normalizeText, osTimestamp, bumpCatalogVersion, notifyOrderItemCancelled,
-  dispatchCancellationAlerts = () => {}, transaction = null, assertRetainedProduct, stockActorId,
+  dispatchCancellationAlerts = () => {}, transaction = null, assertRetainedProduct, stockActorId, createId = randomUUID,
 }) => async ({ itemId, keepModifierId, cancelContext }, session = null) => {
   await assertSuperAdminItemCancellation(session);
   const reasonCode = normalizeText(cancelContext?.reasonCode);
@@ -191,7 +191,7 @@ export const createOrderItemProductCancellation = ({
       sql: `INSERT INTO audit_logs
               (id, action, details, table_number, origin, author_id, author_name, timestamp)
             VALUES (?, 'order_item_product_cancelled_modifier_kept', ?, ?, 'pdv', ?, ?, ?)`,
-      args: [randomUUID(), JSON.stringify({ ownerAlertVersion: 1, itemId, keepModifierId,
+      args: [createId(), JSON.stringify({ ownerAlertVersion: 1, itemId, keepModifierId,
         itemName: `${item.product_name || 'item'} (adicional ${modifier.name} mantido)`, keptSkuId: sku.id,
         splitItemId, quantity: item.quantity, historicalModifierPrice: Number(modifier.price || 0),
         reasonCode, reasonLabel, reasonNotes, inventoryReversalCount: reversedCount }),

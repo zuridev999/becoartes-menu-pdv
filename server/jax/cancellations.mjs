@@ -170,6 +170,12 @@ const countReversals = async (tx, id) =>
 
 async function cancel(tx, p, operation, input, effects) {
   const actor = { id: p.actorId, name: 'Jax', permission: 'jax' };
+  const nativeAuditIds = [];
+  const createId = () => {
+    const id = randomUUID();
+    nativeAuditIds.push(id);
+    return id;
+  };
   const cancelContext = {
     reasonCode: input.reasonCode,
     reasonLabel: input.reasonLabel,
@@ -182,13 +188,14 @@ async function cancel(tx, p, operation, input, effects) {
   if (operation === 'cancel_partial_payment') {
     permission('cancelPayment');
     await requirePayment(tx, p, input.paymentId);
-    return createPartialPaymentCancellation({
+    const result = await createPartialPaymentCancellation({
       db: tx,
-      createId: randomUUID,
+      createId,
       requireString: (value) => value,
       assertPermission: () => permission('cancelPayment'),
       ensureTableAccess,
     })({ id: input.paymentId, cancelContext }, actor);
+    return { ...result, paymentId: input.paymentId, nativeAuditIds };
   }
   const assertSuperAdminItemCancellation = () => {
     permission('cancelTableItem');
@@ -201,7 +208,7 @@ async function cancel(tx, p, operation, input, effects) {
     db: tx,
     transaction: tx,
     stockActorId: p.actorId,
-    createId: randomUUID,
+    createId,
     normalizeText,
     ensureTableAccess,
     assertSuperAdminItemCancellation,
@@ -259,7 +266,13 @@ async function cancel(tx, p, operation, input, effects) {
       sql: "INSERT OR REPLACE INTO app_settings(key,value,updated_at) VALUES('catalog_version',?,CURRENT_TIMESTAMP)",
       args: [String(Date.now())],
     });
-  return result;
+  const target =
+    operation === 'cancel_item_modifier'
+      ? { modifierId: input.modifierId }
+      : operation === 'cancel_item_product'
+        ? { keepModifierId: input.keepModifierId }
+        : {};
+  return { ...result, itemId: input.itemId, ...target, nativeAuditIds };
 }
 
 export function createJaxPdvCancellationService({
