@@ -1,4 +1,5 @@
 import { discountSchema, discountAuditSchema } from '../tables/saved-discount.mjs';
+import { originSchema } from '../origins/schema.mjs';
 import { createHash } from 'node:crypto';
 import { qrPaymentSchema, qrPaymentActiveIndex } from '../payments/qr-payments.mjs';
 
@@ -292,6 +293,11 @@ export const SCHEMA_MIGRATIONS = [
       )`),
       executeSql('CREATE INDEX IF NOT EXISTS idx_pdv_cash_closure_counts_date ON pdv_cash_closure_counts(empresa_id, sandbox, business_date DESC, closed_at DESC)'),
     ],
+  },
+  {
+    id: '20261201_0001_pdv_record_origins',
+    description: 'Record installation origin for new writes from a commissioned PDV writer.',
+    steps: originSchema.map(executeSql),
   },
 ];
 

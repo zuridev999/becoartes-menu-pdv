@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createSavedDiscountService, formatSavedDiscount } from './tables/saved-discount.mjs';
+import { createOriginWriter } from './origins/writer.mjs';
 import { createClient } from '@libsql/client';
 import { runSchemaMigrations } from './migrations/schema.mjs';
 import { createApiHandler } from './routes/api-router.mjs';
@@ -170,10 +171,27 @@ if (!tursoUrl || (!tursoAuthToken && !isLocalLibsqlUrl)) {
   throw new Error('Missing Turso configuration for BFF runtime.');
 }
 
-const db = createClient({
+const databaseClient = createClient({
   url: tursoUrl,
   ...(tursoAuthToken ? { authToken: tursoAuthToken } : {}),
 });
+
+const originWriter = createOriginWriter(databaseClient, {
+  installation: process.env.PDV_ORIGIN_INSTALLATION,
+  empresaId: process.env.OS_EMPRESA_ID,
+  slug: process.env.OS_TENANT_SLUG,
+});
+const db = originWriter.db;
+
+// An explicit upsert preserves the bill identity across retries on SQLite connections with recursive triggers enabled.
+const upsertClosedBill = `INSERT INTO closed_bills (
+  id,table_id,table_number,seller_id,seller_name,subtotal,service_fee,discount,discount_reason,
+  coupon_code,coupon_amount,coupon_benefit,total,payments,closed_at
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+  table_id=excluded.table_id,table_number=excluded.table_number,seller_id=excluded.seller_id,seller_name=excluded.seller_name,
+  subtotal=excluded.subtotal,service_fee=excluded.service_fee,discount=excluded.discount,discount_reason=excluded.discount_reason,
+  coupon_code=excluded.coupon_code,coupon_amount=excluded.coupon_amount,coupon_benefit=excluded.coupon_benefit,
+  total=excluded.total,payments=excluded.payments,closed_at=excluded.closed_at`;
 
 const securityHeaders = {
   'x-content-type-options': 'nosniff',
@@ -793,7 +811,8 @@ const ensureDatabase = async () => {
     "CREATE TABLE IF NOT EXISTS security_rate_limits (bucket_key TEXT PRIMARY KEY, request_count INTEGER NOT NULL, reset_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
   ], 'write');
 
-  await runSchemaMigrations(db);
+  await runSchemaMigrations(databaseClient);
+  await originWriter.activate();
 
   await backfillCanonicalProductData(db);
   await db.batch(availabilitySchema, 'write');
@@ -7551,7 +7570,7 @@ const updateSellerStatus = async ({ id, status }) => {
 };
 
 const syncBeveragesFromInventory = async () => {
-  const stockRes = await db.execute("SELECT * FROM estoque_produtos WHERE categoria = 'Bebidas' AND ativo = 1");
+  const stockRes = await db.execute({sql: "SELECT * FROM estoque_produtos WHERE empresa_id = ? AND categoria = 'Bebidas' AND ativo = 1", args: [OS_EMPRESA_ID]});
   let categoryRes = await db.execute("SELECT id FROM categories WHERE name = 'Bebidas' LIMIT 1");
   let categoryId = categoryRes.rows[0]?.id;
 
@@ -7915,7 +7934,7 @@ const closeBillWithInventorySync = async (data, session = null) => {
     const slug = osContext?.slug || OS_TENANT_SLUG;
     const batch = [
       {
-        sql: "INSERT OR REPLACE INTO closed_bills (id, table_id, table_number, seller_id, seller_name, subtotal, service_fee, discount, discount_reason, coupon_code, coupon_amount, coupon_benefit, total, payments, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        sql: upsertClosedBill,
         args: [
           integrationId,
           tableId,
@@ -8387,7 +8406,7 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
 
     const batch = [
       {
-        sql: "INSERT OR REPLACE INTO closed_bills (id, table_id, table_number, seller_id, seller_name, subtotal, service_fee, discount, discount_reason, coupon_code, coupon_amount, coupon_benefit, total, payments, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        sql: upsertClosedBill,
         args: [
           closedBill.id,
           closedBill.tableId,

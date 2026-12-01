@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateKeyPairSync, sign as signSignature } from 'node:crypto';
 import { createClient } from '@libsql/client';
 
+const commissioned = process.argv.includes('--commission-origin-fixture');
 const port = Number(process.env.TEST_BACKEND_PORT || 18190);
 const baseUrl = `http://127.0.0.1:${port}`;
 const dbFile = join(tmpdir(), `becoartes-critical-${process.pid}.db`);
@@ -13,6 +14,7 @@ const dbUrl = `file:${dbFile}`;
 
 const env = {
   ...process.env,
+  PDV_ORIGIN_INSTALLATION: '',
   PORT: String(port),
   TURSO_DATABASE_URL: dbUrl,
   DEFAULT_MANAGER_PIN: '135790',
@@ -178,8 +180,10 @@ const seedCatalogAndStock = async () => {
 
 const getScalar = async (sql, args = []) => {
   const db = createClient({ url: dbUrl });
-  const result = await db.execute({ sql, args });
-  return result.rows[0] || {};
+  try {
+    const result = await db.execute({ sql, args });
+    return result.rows[0] || {};
+  } finally { db.close(); }
 };
 
 const login = async (pin) => {
@@ -207,17 +211,34 @@ let stderr = '';
 
 try {
   rmSync(dbFile, { force: true });
-  child = spawn(process.execPath, ['server/bff.mjs'], {
-    cwd: process.cwd(),
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const boot = async () => {
+    child = spawn(process.execPath, ['server/bff.mjs'], {
+      cwd: process.cwd(),
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
 
-  child.stderr.on('data', (chunk) => {
-    stderr += chunk.toString();
-  });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
 
-  await waitForHealth();
+    await waitForHealth();
+  };
+  await boot();
+  if (commissioned) {
+    const stopped = new Promise(resolve=>child.once('exit',resolve));
+    child.kill('SIGTERM');
+    await stopped;
+    const fixture=createClient({url:dbUrl});
+    await fixture.execute("PRAGMA journal_mode=WAL");
+    await fixture.execute("CREATE TABLE IF NOT EXISTS empresas (id TEXT PRIMARY KEY, slug TEXT, status TEXT)");
+    await fixture.execute("INSERT INTO empresas(id,slug,status) VALUES ('empresa_test','becoartes','ativo')");
+    fixture.close();
+    execFileSync(process.execPath,['scripts/commission-pdv-origin-local.mjs',dbFile,'empresa_test','--commission-local'],{stdio:'pipe'});
+    env.PDV_ORIGIN_INSTALLATION='becoartes-operational';
+    env.OS_TENANT_SLUG='becoartes';
+    await boot();
+  }
 
   const admin = await login('0719');
   const operator = await login('246801');
@@ -1005,6 +1026,15 @@ try {
   assert.ok(appliedPayment.applied_closed_bill_id, 'partial payment should point to closed bill');
 
 
+  if (commissioned) {
+    for (const source of ['menu','orders','order_items','closed_bills','table_payments']) {
+      const row=await getScalar("SELECT count(*) n FROM pdv_record_origins WHERE source_table=? AND empresa_id='empresa_test' AND installation='becoartes-operational'",[source]);
+      assert.ok(Number(row.n)>0, `Official BFF flow must attest a fresh ${source} record`);
+    }
+    assert.equal(Number((await getScalar("SELECT count(*) n FROM pdv_record_origins WHERE source_table='menu' AND record_id='prod_test'")).n),0,
+      'An unbound fixture writer is never attributed to the BFF.');
+    console.log('Commissioned HTTP BFF: menu, orders, order items, partial payment and closure verified.');
+  }
   console.log(JSON.stringify({
     ok: true,
     covered: [
