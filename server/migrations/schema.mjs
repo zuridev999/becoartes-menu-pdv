@@ -1,4 +1,7 @@
 import { discountSchema, discountAuditSchema } from '../tables/saved-discount.mjs';
+import { jaxPdvGrantSchema } from '../jax/grants.mjs';
+import { jaxPdvReceiptSchema } from '../jax/cancellations.mjs';
+import { originSchema } from '../origins/schema.mjs';
 import { createHash } from 'node:crypto';
 import { qrPaymentSchema, qrPaymentActiveIndex } from '../payments/qr-payments.mjs';
 
@@ -293,6 +296,16 @@ export const SCHEMA_MIGRATIONS = [
       executeSql('CREATE INDEX IF NOT EXISTS idx_pdv_cash_closure_counts_date ON pdv_cash_closure_counts(empresa_id, sandbox, business_date DESC, closed_at DESC)'),
     ],
   },
+  {
+    id: '20261201_0001_pdv_record_origins',
+    description: 'Record installation origin for new writes from a commissioned PDV writer.',
+    steps: originSchema.map(executeSql),
+  },
+  {
+    id: '20261201_0002_jax_cancellation_grants_receipts',
+    description: 'Store grants for technical PDV cancellations and native receipts.',
+    steps: [...jaxPdvGrantSchema,...jaxPdvReceiptSchema].map(executeSql),
+  },
 ];
 
 const quoteIdentifier = (value) => {
@@ -353,6 +366,15 @@ const runStep = async (db, step) => {
 
   await db.execute(`ALTER TABLE ${quoteIdentifier(step.table)} ADD COLUMN ${quoteIdentifier(step.column)} ${step.definition}`);
 };
+
+export async function assertMigrationsApplied(db) {
+  const applied = await getAppliedMigrations(db);
+  for (const migration of SCHEMA_MIGRATIONS) {
+    if (applied.get(migration.id) !== checksumMigration(migration)) {
+      throw new Error('BFF migration missing or changed.');
+    }
+  }
+}
 
 export const runSchemaMigrations = async (db, migrations = SCHEMA_MIGRATIONS) => {
   await ensureMigrationLedger(db);

@@ -1,0 +1,54 @@
+{
+  "payment": [
+    {
+      "code": "forma_errada",
+      "label": "Forma errada"
+    },
+    {
+      "code": "valor_errado",
+      "label": "Valor errado"
+    },
+    {
+      "code": "mesa_errada",
+      "label": "Mesa errada"
+    },
+    {
+      "code": "cliente_desistiu",
+      "label": "Cliente desistiu"
+    },
+    {
+      "code": "correcao_administrativa",
+      "label": "Correção administrativa"
+    },
+    {
+      "code": "outro",
+      "label": "Outro motivo"
+    }
+  ],
+  "item": [
+    {
+      "code": "cliente_desistiu",
+      "label": "Cliente desistiu"
+    },
+    {
+      "code": "pedido_por_engano",
+      "label": "Pedido por engano"
+    },
+    {
+      "code": "produto_indisponivel",
+      "label": "Produto indisponível"
+    },
+    {
+      "code": "erro_preparo",
+      "label": "Erro de preparo"
+    },
+    {
+      "code": "correcao_administrativa",
+      "label": "Correção administrativa"
+    },
+    {
+      "code": "outro",
+      "label": "Outro motivo"
+    }
+  ]
+}

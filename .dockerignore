@@ -22,3 +22,4 @@ scratch
 **/_reports
 **/.ssh
 **/.aws
+**/jax-binding.env

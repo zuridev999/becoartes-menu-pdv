@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.35.0
+
+- O PDV registra a origem de cardápio, pedidos, itens, contas fechadas e pagamentos parciais na mesma transação da operação.
+- O Jax pode cancelar pagamentos parciais locais, itens, adicionais ou o produto mantendo o adicional, segundo a concessão da empresa. O recibo identifica o alvo e a auditoria nativa. Reembolsos de cobrança online continuam com o adquirente.
+- O rollout conjunto está descrito em [Staging e rollback do PDV](docs/jax-pdv-release.md).
+
 ## 1.32.1 - 2026-10-31
 
 - Adiciona Caipirgin Artesanal por R$ 64,99 com três fotos do gin Apogee Classic, sabores obrigatórios e ficha de 50 ml vinculada ao estoque real.

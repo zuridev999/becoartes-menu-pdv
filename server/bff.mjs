@@ -1,3 +1,8 @@
+import { createJaxPdvHandler } from './jax/http.mjs';
+import { assertGrantActive } from './jax/grants.mjs';
+import { createJaxPdvCancellationService } from './jax/cancellations.mjs';
+import { createWholeItemCancellation } from './order-item-cancellation.mjs';
+import { createPartialPaymentCancellation } from './payments/partial-payment-cancellation.mjs';
 import { createDiscountAuthority } from './tables/discount-authority.mjs';
 import {qrDiscountGuards,assertNoPendingQrDiscount} from './tables/qr-discount-guards.mjs';
 import { paymentSnapshotGuards } from './tables/payment-snapshot-guards.mjs';
@@ -6,8 +11,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createSavedDiscountService, formatSavedDiscount } from './tables/saved-discount.mjs';
-import { createClient } from '@libsql/client';
-import { runSchemaMigrations } from './migrations/schema.mjs';
+import { createOriginWriter } from './origins/writer.mjs';
+import { runtimeDatabase } from './runtime-database.mjs';
+import { assertMigrationsApplied, runSchemaMigrations } from './migrations/schema.mjs';
 import { createApiHandler } from './routes/api-router.mjs';
 import { createAccessGuards, createRouteAccessEnforcer } from './routes/access-policy.mjs';
 import { createRouteHandlers } from './routes/handlers.mjs';
@@ -64,9 +70,8 @@ const distDir = join(rootDir, 'dist');
 const port = Number(process.env.PORT || 80);
 const startedAt = Date.now();
 
-const tursoUrl = process.env.TURSO_DATABASE_URL || process.env.VITE_TURSO_DATABASE_URL;
-const tursoAuthToken = process.env.TURSO_AUTH_TOKEN || process.env.VITE_TURSO_AUTH_TOKEN;
-const isLocalLibsqlUrl = /^file:/i.test(String(tursoUrl || ''));
+const databaseConfig = runtimeDatabase(process.env);
+const isLocalLibsqlUrl = databaseConfig.isLocal;
 const OS_EMPRESA_ID = process.env.OS_EMPRESA_ID || process.env.VITE_OS_EMPRESA_ID || 'e19cbcce-b2a7-4cc1-bf70-c06d2f8feb8a';
 const OS_TENANT_SLUG = process.env.OS_TENANT_SLUG || process.env.VITE_OS_TENANT_SLUG || 'becoartes';
 const OS_SYSTEM_USER_ID = process.env.OS_SYSTEM_USER_ID || process.env.VITE_OS_SYSTEM_USER_ID || '';
@@ -166,14 +171,24 @@ const APP_BUILD_DATE = process.env.APP_BUILD_DATE || process.env.VITE_APP_BUILD_
 const HEALTH_DB_TIMEOUT_MS = Math.max(250, Number(process.env.HEALTH_DB_TIMEOUT_MS || 3000));
 const BUSINESS_TIME_ZONE = resolveBusinessTimeZone(process.env.BUSINESS_TIME_ZONE);
 
-if (!tursoUrl || (!tursoAuthToken && !isLocalLibsqlUrl)) {
-  throw new Error('Missing Turso configuration for BFF runtime.');
-}
+const databaseClient = databaseConfig.connect();
 
-const db = createClient({
-  url: tursoUrl,
-  ...(tursoAuthToken ? { authToken: tursoAuthToken } : {}),
+const originWriter = createOriginWriter(databaseClient, {
+  installation: process.env.PDV_ORIGIN_INSTALLATION,
+  empresaId: process.env.OS_EMPRESA_ID,
+  slug: process.env.OS_TENANT_SLUG,
 });
+const db = originWriter.db;
+
+// An explicit upsert preserves the bill identity across retries on SQLite connections with recursive triggers enabled.
+const upsertClosedBill = `INSERT INTO closed_bills (
+  id,table_id,table_number,seller_id,seller_name,subtotal,service_fee,discount,discount_reason,
+  coupon_code,coupon_amount,coupon_benefit,total,payments,closed_at
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+  table_id=excluded.table_id,table_number=excluded.table_number,seller_id=excluded.seller_id,seller_name=excluded.seller_name,
+  subtotal=excluded.subtotal,service_fee=excluded.service_fee,discount=excluded.discount,discount_reason=excluded.discount_reason,
+  coupon_code=excluded.coupon_code,coupon_amount=excluded.coupon_amount,coupon_benefit=excluded.coupon_benefit,
+  total=excluded.total,payments=excluded.payments,closed_at=excluded.closed_at`;
 
 const securityHeaders = {
   'x-content-type-options': 'nosniff',
@@ -793,7 +808,8 @@ const ensureDatabase = async () => {
     "CREATE TABLE IF NOT EXISTS security_rate_limits (bucket_key TEXT PRIMARY KEY, request_count INTEGER NOT NULL, reset_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
   ], 'write');
 
-  await runSchemaMigrations(db);
+  await runSchemaMigrations(databaseClient);
+  await originWriter.activate();
 
   await backfillCanonicalProductData(db);
   await db.batch(availabilitySchema, 'write');
@@ -855,7 +871,13 @@ let databaseReadyPromise = null;
 const ensureDatabaseReady = () => {
   if (!databaseReadyPromise) {
     const initialize = process.env.BFF_DATABASE_BOOTSTRAP === 'validate'
-      ? () => db.execute('SELECT (SELECT count(*) FROM menu) AS menu_count, (SELECT count(*) FROM users) AS users_count, (SELECT count(*) FROM sellers) AS sellers_count')
+      ? async () => {
+          await db.execute('SELECT (SELECT count(*) FROM menu) AS menu_count, (SELECT count(*) FROM users) AS users_count, (SELECT count(*) FROM sellers) AS sellers_count');
+          if (process.env.PDV_ORIGIN_INSTALLATION) {
+            await assertMigrationsApplied(databaseClient);
+            await originWriter.activate();
+          }
+        }
       : ensureDatabase;
     databaseReadyPromise = initialize().catch((error) => {
       databaseReadyPromise = null;
@@ -3805,205 +3827,11 @@ const validateOrderItemsAvailability = async ({ items, session, settings, isPubl
   }
 };
 
-const deleteOrderItem = async ({ itemId, cancelContext }, session = null) => {
-  await assertSuperAdminItemCancellation(session);
-  const safeCancelContext = cancelContext && typeof cancelContext === 'object' && !Array.isArray(cancelContext)
-    ? cancelContext
-    : null;
-  const reasonCode = normalizeText(safeCancelContext?.reasonCode);
-  const reasonLabel = normalizeText(safeCancelContext?.reasonLabel);
-  const reasonNotes = normalizeText(safeCancelContext?.reasonNotes);
-  if (!reasonCode || !reasonLabel || reasonNotes.length < 3) {
-    const error = new Error('Informe o motivo e uma justificativa para cancelar o item.');
-    error.statusCode = 400;
-    throw error;
-  }
-
-  const itemRes = await db.execute({
-    sql: `
-      SELECT oi.order_id, oi.product_id, oi.quantity, oi.selected_modifiers,
-             o.table_id, o.status AS order_status, t.number AS table_number,
-             m.name, m.remote_stock_id
-      FROM order_items oi
-      JOIN orders o ON o.id = oi.order_id
-      LEFT JOIN tables t ON t.id = o.table_id
-      LEFT JOIN menu m ON m.id = oi.product_id
-      WHERE oi.id = ?
-      LIMIT 1
-    `,
-    args: [itemId],
-  });
-  const itemRow = itemRes.rows[0] || null;
-  if (!itemRow) {
-    const existingReversal = await db.execute({
-      sql: `
-        SELECT em.order_id, o.table_id
-        FROM estoque_movimentacoes em LEFT JOIN orders o ON o.id = em.order_id
-        WHERE em.order_item_id = ? AND em.source_item_kind = 'cancel_reversal'
-        ORDER BY em.created_at DESC
-        LIMIT 1
-      `,
-      args: [itemId],
-    });
-    const tableId = existingReversal.rows[0]?.table_id || null;
-    if (tableId) await ensureTableAccess(tableId, session);
-    const tableReleased = await releaseEmptyTable({ db, tableId, session, createId });
-    return {
-      orderId: existingReversal.rows[0]?.order_id || null,
-      tableId, tableReleased,
-      inventoryReversalCount: 0,
-      idempotent: Boolean(existingReversal.rows[0]),
-    };
-  }
-  const orderId = itemRow?.order_id;
-  const tableId = itemRow?.table_id;
-  if (itemRow.order_status === 'closed') {
-    const error = new Error('Não é possível cancelar um item de pedido fechado.');
-    error.statusCode = 409;
-    throw error;
-  }
-  if (tableId) {
-    await ensureTableAccess(tableId, session);
-  }
-
-  const stockMovements = await db.execute({
-    sql: `
-      SELECT id, empresa_id, produto_id, quantidade, responsavel_id,
-             custo_unitario_centavos, custo_total_centavos
-      FROM estoque_movimentacoes
-      WHERE origem = 'pdv'
-        AND order_item_id = ?
-        AND tipo_movimentacao = 'saida'
-        AND COALESCE(source_item_kind, '') != 'cancel_reversal'
-    `,
-    args: [itemId],
-  });
-  const now = osTimestamp();
-  let osUserId = null;
-  if (stockMovements.rows.length > 0) {
-    try {
-      osUserId = (await resolveOSContext()).userId;
-    } catch {
-      osUserId = null;
-    }
-  }
-
-  const cancellationBatch = [];
-  for (const movement of stockMovements.rows) {
-    const stockProduct = await db.execute({
-      sql: "SELECT id FROM estoque_produtos WHERE id = ? AND empresa_id = ? LIMIT 1",
-      args: [movement.produto_id, movement.empresa_id],
-    });
-    if (!stockProduct.rows[0]) {
-      const error = new Error('Não foi possível estornar o item porque o produto vinculado não existe mais no estoque. Revise o vínculo antes de cancelar.');
-      error.statusCode = 409;
-      throw error;
-    }
-    const reversalId = `pdv_cancel_${movement.id}`;
-    cancellationBatch.push(
-      {
-        sql: `
-          INSERT OR IGNORE INTO estoque_movimentacoes
-            (id, empresa_id, produto_id, tipo_movimentacao, quantidade,
-             quantidade_anterior, quantidade_nova, custo_unitario_centavos, custo_total_centavos,
-             metodo_custeio, custo_fonte, motivo, responsavel_id,
-             created_at, order_id, order_item_id, origem, source_item_id, source_item_kind)
-          SELECT ?, empresa_id, id, 'entrada', ?, quantidade_atual, quantidade_atual + ?, ?, ?,
-                 'estorno_cmv_historico', 'estoque_movimentacoes', ?, ?, ?, ?, ?, 'pdv', ?, 'cancel_reversal'
-          FROM estoque_produtos
-          WHERE id = ? AND empresa_id = ?
-        `,
-        args: [
-          reversalId,
-          Number(movement.quantidade || 0),
-          Number(movement.quantidade || 0),
-          movement.custo_unitario_centavos == null ? null : Number(movement.custo_unitario_centavos),
-          movement.custo_total_centavos == null ? null : Number(movement.custo_total_centavos),
-          `Estorno automático por cancelamento do item ${itemId}: ${reasonLabel}`,
-          osUserId || movement.responsavel_id,
-          now,
-          orderId,
-          itemId,
-          String(movement.id),
-          movement.produto_id,
-          movement.empresa_id,
-        ],
-      },
-      {
-        sql: `
-          UPDATE estoque_produtos
-          SET quantidade_atual = quantidade_atual + ?,
-              status = CASE WHEN quantidade_atual + ? <= estoque_minimo THEN 'Crítico' ELSE 'Saudável' END,
-              updated_at = ?
-          WHERE id = ? AND empresa_id = ? AND changes() > 0
-        `,
-        args: [Number(movement.quantidade || 0), Number(movement.quantidade || 0), now, movement.produto_id, movement.empresa_id],
-      },
-    );
-  }
-  cancellationBatch.push({ sql: "DELETE FROM order_items WHERE id = ?", args: [itemId] });
-  cancellationBatch.push({
-    sql: `INSERT INTO audit_logs
-      (id, action, details, table_number, origin, author_id, author_name, timestamp)
-      SELECT ?, 'order_item_cancelled', ?, ?, 'pdv', ?, ?, ? WHERE changes() > 0`,
-    args: [createId(), JSON.stringify({
-      ownerAlertVersion: 1,
-      itemId, orderId, itemName: itemRow.name || 'Item', quantity: Number(itemRow.quantity || 0),
-      reasonCode, reasonLabel, reasonNotes,
-      requesterPhone: String(safeCancelContext?.requesterPhone || ''),
-      sourceMessageId: String(safeCancelContext?.sourceMessageId || ''),
-    }), String(itemRow.table_number || ''), session?.id || null, session?.name || 'Superadmin',
-    new Date().toISOString()],
-  });
-  const cancellationResults = await db.batch(cancellationBatch, 'write');
-  if (Number(cancellationResults.at(-2)?.rowsAffected || 0) !== 1) {
-    return { orderId: orderId || null, inventoryReversalCount: 0, idempotent: true };
-  }
-  if (stockMovements.rows.length > 0) await bumpCatalogVersion();
-
-  if (orderId) {
-    const remainingRes = await db.execute({
-      sql: "SELECT quantity, price_at_time, selected_modifiers FROM order_items WHERE order_id = ?",
-      args: [orderId],
-    });
-
-    const remainingItems = remainingRes.rows.map((row) => ({
-      price: Number(row.price_at_time || 0),
-      quantity: Number(row.quantity || 0),
-      selectedModifiers: parseJsonArray(row.selected_modifiers),
-    }));
-
-    if (remainingItems.length === 0) {
-      await db.execute({ sql: "UPDATE orders SET total = 0, status = 'closed' WHERE id = ?", args: [orderId] });
-    } else {
-      const total = remainingItems.reduce((acc, item) => {
-        const modifiersTotal = item.selectedModifiers.reduce((sum, modifier) => sum + Number(modifier.price || 0), 0);
-        return acc + (Number(item.price || 0) + modifiersTotal) * Number(item.quantity || 0);
-      }, 0);
-
-      await db.execute({
-        sql: "UPDATE orders SET total = ? WHERE id = ?",
-        args: [total, orderId],
-      });
-    }
-  }
-
-  const tableReleased = await releaseEmptyTable({ db, tableId, session, createId });
-  void notifyOrderItemCancelled({
-    tableNumber: Number(itemRow.table_number || 0),
-    itemName: String(itemRow.name || 'Item'),
-    quantity: Number(itemRow.quantity || 0),
-    sellerName: String(session?.name || 'Superadmin'),
-    sellerPermission: String(session?.permission || 'super_admin'),
-    reasonLabel,
-    reasonNotes,
-  });
-  void dispatchCancellationAlerts();
-
-  return { orderId: orderId || null, inventoryReversalCount: stockMovements.rows.length, tableId, tableReleased };
-};
-
-
+const deleteOrderItem = createWholeItemCancellation({
+  db, assertSuperAdminItemCancellation, normalizeText, parseJsonArray,
+  ensureTableAccess: (...args) => ensureTableAccess(...args), resolveOSContext, osTimestamp, createId,
+  bumpCatalogVersion: () => bumpCatalogVersion(), notifyOrderItemCancelled, dispatchCancellationAlerts, releaseEmptyTable,
+});
 
 const deleteOrderItemModifier = createOrderItemModifierCancellation({ db, assertSuperAdminItemCancellation, normalizeText, parseJsonArray, ensureTableAccess: (...args) => ensureTableAccess(...args), resolveOSContext, osTimestamp, createId, bumpCatalogVersion: () => bumpCatalogVersion(), notifyOrderItemCancelled, dispatchCancellationAlerts });
 const deleteOrderItemProduct = createOrderItemProductCancellation({ db, assertSuperAdminItemCancellation, normalizeText, parseJsonArray, ensureTableAccess: (...args) => ensureTableAccess(...args), osTimestamp, bumpCatalogVersion: () => bumpCatalogVersion(), notifyOrderItemCancelled, dispatchCancellationAlerts });
@@ -6541,44 +6369,10 @@ const createTablePayment = async (data, session) => {
   return { payment: formatTablePayment(rowRes.rows[0]) };
 };
 
-const cancelTablePayment = async (data, session) => {
-  requirePermission(session, 'cancelPayment', await getSettings());
-  const id = requireString(data.id, 'id');
-  const paymentRes = await db.execute({ sql: "SELECT * FROM table_payments WHERE id = ? LIMIT 1", args: [id] });
-  const payment = paymentRes.rows[0];
-  if (!payment) throw new Error('Pagamento não encontrado.');
-  if (payment.status !== 'active') throw new Error('Este pagamento já foi aplicado ou cancelado.');
-  if (String(payment.id).startsWith('qr_qrpay_')) throw new Error('Pagamento online confirmado. Confira o estorno no PagBank antes de ajustar o recebimento.');
-  await ensureTableAccess(payment.table_id, session);
-
-  const cancelledAt = new Date().toISOString();
-  const cancelContext = data.cancelContext && typeof data.cancelContext === 'object' && !Array.isArray(data.cancelContext)
-    ? data.cancelContext
-    : {};
-  await db.batch([
-    { sql: "UPDATE table_payments SET status = 'cancelled', cancelled_at = ? WHERE id = ?", args: [cancelledAt, id] },
-    {
-      sql: "INSERT INTO audit_logs (id, action, details, table_number, origin, author_name, timestamp) VALUES (?, 'partial_payment_cancelled', ?, ?, 'pdv', ?, ?)",
-      args: [
-        createId(),
-        JSON.stringify({
-          paymentId: id,
-          method: payment.method,
-          amount: Number(payment.amount || 0),
-          tableId: payment.table_id,
-          sellerId: session?.id || '',
-          reasonCode: cancelContext.reasonCode || '',
-          reasonLabel: cancelContext.reasonLabel || '',
-          reasonNotes: cancelContext.reasonNotes || '',
-        }),
-        String(payment.table_number || ''),
-        session?.name || 'Sistema',
-        cancelledAt,
-      ],
-    },
-  ], 'write');
-  return { cancelled: true };
-};
+const cancelTablePayment = createPartialPaymentCancellation({
+  db, assertPermission: async session => requirePermission(session, 'cancelPayment', await getSettings()),
+  requireString, ensureTableAccess: (...args) => ensureTableAccess(...args), createId,
+});
 
 const listCoupons = async () => {
   const res = await db.execute(`
@@ -7551,7 +7345,7 @@ const updateSellerStatus = async ({ id, status }) => {
 };
 
 const syncBeveragesFromInventory = async () => {
-  const stockRes = await db.execute("SELECT * FROM estoque_produtos WHERE categoria = 'Bebidas' AND ativo = 1");
+  const stockRes = await db.execute({sql: "SELECT * FROM estoque_produtos WHERE empresa_id = ? AND categoria = 'Bebidas' AND ativo = 1", args: [OS_EMPRESA_ID]});
   let categoryRes = await db.execute("SELECT id FROM categories WHERE name = 'Bebidas' LIMIT 1");
   let categoryId = categoryRes.rows[0]?.id;
 
@@ -7915,7 +7709,7 @@ const closeBillWithInventorySync = async (data, session = null) => {
     const slug = osContext?.slug || OS_TENANT_SLUG;
     const batch = [
       {
-        sql: "INSERT OR REPLACE INTO closed_bills (id, table_id, table_number, seller_id, seller_name, subtotal, service_fee, discount, discount_reason, coupon_code, coupon_amount, coupon_benefit, total, payments, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        sql: upsertClosedBill,
         args: [
           integrationId,
           tableId,
@@ -8387,7 +8181,7 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
 
     const batch = [
       {
-        sql: "INSERT OR REPLACE INTO closed_bills (id, table_id, table_number, seller_id, seller_name, subtotal, service_fee, discount, discount_reason, coupon_code, coupon_amount, coupon_benefit, total, payments, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        sql: upsertClosedBill,
         args: [
           closedBill.id,
           closedBill.tableId,
@@ -8872,7 +8666,11 @@ if (process.env.BFF_DATABASE_BOOTSTRAP !== 'validate') {
   await materializeNewOrderRequests();
 }
 
-startBffServer({ port, handleLio: lioRuntime.handle, handleApi, serveStatic });
+const handleJax = createJaxPdvHandler({ service: createJaxPdvCancellationService({
+  db, assertGrantActive, notifyOrderItemCancelled, dispatchCancellationAlerts,
+  onCatalogChanged: () => { catalogCache = null; },
+}) });
+startBffServer({ port, handleJax, handleLio: lioRuntime.handle, handleApi, serveStatic });
 
 if (process.env.INVENTORY_RECONCILIATION_DISABLED !== '1') {
   const inventoryWorker = setInterval(() => {

@@ -1,18 +1,23 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateKeyPairSync, sign as signSignature } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign as signSignature } from 'node:crypto';
 import { createClient } from '@libsql/client';
 
+const commissioned = process.argv.includes('--commission-origin-fixture');
 const port = Number(process.env.TEST_BACKEND_PORT || 18190);
 const baseUrl = `http://127.0.0.1:${port}`;
 const dbFile = join(tmpdir(), `becoartes-critical-${process.pid}.db`);
 const dbUrl = `file:${dbFile}`;
 
 const env = {
-  ...process.env,
+  PATH: process.env.PATH,
+  COMANDA_ACCESS_PIN: '116633',
+  OS_CHECKLIST_ALERTS_URL: `${baseUrl}/synthetic-checklist-alerts`,
+  DELIVERY_OS_CRM_SYNC: 'disabled',
+  PDV_ORIGIN_INSTALLATION: '',
   PORT: String(port),
   TURSO_DATABASE_URL: dbUrl,
   DEFAULT_MANAGER_PIN: '135790',
@@ -178,8 +183,11 @@ const seedCatalogAndStock = async () => {
 
 const getScalar = async (sql, args = []) => {
   const db = createClient({ url: dbUrl });
-  const result = await db.execute({ sql, args });
-  return result.rows[0] || {};
+  try {
+    await db.execute('PRAGMA busy_timeout=5000');
+    const result = await db.execute({ sql, args });
+    return result.rows[0] || {};
+  } finally { db.close(); }
 };
 
 const login = async (pin) => {
@@ -207,17 +215,63 @@ let stderr = '';
 
 try {
   rmSync(dbFile, { force: true });
-  child = spawn(process.execPath, ['server/bff.mjs'], {
-    cwd: process.cwd(),
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const setupDb = createClient({url: dbUrl});
+  await setupDb.execute('PRAGMA journal_mode=WAL');
+  setupDb.close();
+  const boot = async () => {
+    child = spawn(process.execPath, ['server/bff.mjs'], {
+      cwd: process.cwd(),
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
 
-  child.stderr.on('data', (chunk) => {
-    stderr += chunk.toString();
-  });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
 
-  await waitForHealth();
+    await waitForHealth();
+  };
+  await boot();
+  if (commissioned) {
+    const stopped = new Promise(resolve=>child.once('exit',resolve));
+    child.kill('SIGTERM');
+    await stopped;
+    const fixture=createClient({url:dbUrl});
+    await fixture.execute("CREATE TABLE IF NOT EXISTS empresas (id TEXT PRIMARY KEY, slug TEXT, status TEXT)");
+    await fixture.execute("INSERT INTO empresas(id,slug,status) VALUES ('empresa_test','becoartes','ativo')");
+    fixture.close();
+    env.PDV_ORIGIN_INSTALLATION='becoartes-operational';
+    env.OS_TENANT_SLUG='becoartes';
+    const fingerprint = (id) => createHash('sha256').update(JSON.stringify([
+      new URL(dbUrl).href, 'becoartes-operational', id, 'becoartes',
+    ])).digest('hex');
+    env.PDV_ORIGIN_TARGET_SHA256=fingerprint('empresa_test');
+    const commission = (args,overrides={}) => JSON.parse(execFileSync(process.execPath,[
+      'server/origins/commission-cli.mjs', ...args,
+    ],{env:{...env,...overrides},stdio:['ignore','pipe','pipe'],encoding:'utf8'}));
+    const ledger = createClient({url: dbUrl});
+    const migration = (await ledger.execute("SELECT id, checksum FROM schema_migrations ORDER BY id DESC LIMIT 1")).rows[0];
+    await ledger.execute({sql:"UPDATE schema_migrations SET checksum='invalid_fixture' WHERE id=?",args:[migration.id]});
+    assert.throws(()=>commission(['--confirm=becoartes-operational']));
+    await ledger.execute({sql:"UPDATE schema_migrations SET checksum=? WHERE id=?",args:[migration.checksum,migration.id]});
+    ledger.close();
+    assert.equal(commission(['--check']).active,false);
+    assert.throws(()=>commission(['--confirm=other']));
+    assert.throws(()=>commission(['--confirm=becoartes-operational','--tenant=other']));
+    assert.throws(()=>commission(['--confirm=becoartes-operational'],{PDV_ORIGIN_TARGET_SHA256:'0'.repeat(64)}));
+    assert.throws(()=>commission(['--confirm=becoartes-operational'],{OS_EMPRESA_ID:'other',PDV_ORIGIN_TARGET_SHA256:fingerprint('other')}));
+    assert.throws(()=>commission(['--check'],{TURSO_DATABASE_URL:'',VITE_TURSO_DATABASE_URL:dbUrl}));
+    assert.equal(commission(['--check']).active,false);
+    assert.equal(commission(['--confirm=becoartes-operational']).commissioned,true);
+    assert.equal(commission(['--confirm=becoartes-operational']).commissioned,false);
+    assert.equal(commission(['--check']).active,true);
+    await boot();
+    const regularStopped = new Promise(resolve => child.once('exit', resolve));
+    child.kill('SIGTERM');
+    await regularStopped;
+    env.BFF_DATABASE_BOOTSTRAP = 'validate';
+    await boot();
+  }
 
   const admin = await login('0719');
   const operator = await login('246801');
@@ -1005,6 +1059,15 @@ try {
   assert.ok(appliedPayment.applied_closed_bill_id, 'partial payment should point to closed bill');
 
 
+  if (commissioned) {
+    for (const source of ['menu','orders','order_items','closed_bills','table_payments']) {
+      const row=await getScalar("SELECT count(*) n FROM pdv_record_origins WHERE source_table=? AND empresa_id='empresa_test' AND installation='becoartes-operational'",[source]);
+      assert.ok(Number(row.n)>0, `Official BFF flow must attest a fresh ${source} record`);
+    }
+    assert.equal(Number((await getScalar("SELECT count(*) n FROM pdv_record_origins WHERE source_table='menu' AND record_id='prod_test'")).n),0,
+      'An unbound fixture writer is never attributed to the BFF.');
+    console.log('Commissioned HTTP BFF: menu, orders, order items, partial payment and closure verified.');
+  }
   console.log(JSON.stringify({
     ok: true,
     covered: [

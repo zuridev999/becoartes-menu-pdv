@@ -1,0 +1,17 @@
+# Include with docker-compose.yml in the coordinated OS, bridge and PDV release.
+services:
+  becoartes-operational:
+    environment:
+      JAX_PDV_CANCELLATIONS_ENABLED: "true"
+      JAX_PDV_PUBLIC_KEY_FILE: /run/jax-pdv/standing.pub
+      JAX_PDV_PUBLIC_KEY_SHA256: ${JAX_PDV_PUBLIC_KEY_SHA256:?Supply the approved SHA-256 fingerprint of the Ed25519 SPKI DER public key}
+      PDV_ORIGIN_INSTALLATION: ${PDV_ORIGIN_INSTALLATION:?Supply the commissioned installation}
+      OS_EMPRESA_ID: ${OS_EMPRESA_ID:?Supply the commissioned BFF company}
+      OS_TENANT_SLUG: ${OS_TENANT_SLUG:?Supply the commissioned BFF slug}
+    volumes:
+      - type: bind
+        source: ${JAX_PDV_PUBLIC_KEY_SOURCE:?Supply the absolute path to the PEM public key}
+        target: /run/jax-pdv/standing.pub
+        read_only: true
+        bind:
+          create_host_path: false

@@ -13,7 +13,7 @@ const comparableName = (value) => String(value || '')
 export const createOrderItemProductCancellation = ({
   db, assertSuperAdminItemCancellation, ensureTableAccess, parseJsonArray,
   normalizeText, osTimestamp, bumpCatalogVersion, notifyOrderItemCancelled,
-  dispatchCancellationAlerts = () => {},
+  dispatchCancellationAlerts = () => {}, transaction = null, assertRetainedProduct, stockActorId, createId = randomUUID,
 }) => async ({ itemId, keepModifierId, cancelContext }, session = null) => {
   await assertSuperAdminItemCancellation(session);
   const reasonCode = normalizeText(cancelContext?.reasonCode);
@@ -30,7 +30,7 @@ export const createOrderItemProductCancellation = ({
   if (access?.table_id) await ensureTableAccess(access.table_id, session);
 
   const splitItemId = `split:${itemId}:${keepModifierId}`;
-  const tx = await db.transaction('write');
+  const tx = transaction || await db.transaction('write');
   let result;
   let reversedCount = 0;
   try {
@@ -46,7 +46,7 @@ export const createOrderItemProductCancellation = ({
         name: existingSplit.name, categoryId: existingSplit.category_id || '',
         quantity: Number(existingSplit.quantity), price: Number(existingSplit.price_at_time), selectedModifiers: [],
       }, idempotent: true };
-      await tx.rollback();
+      if (!transaction) await tx.rollback();
       return result;
     }
 
@@ -117,6 +117,7 @@ export const createOrderItemProductCancellation = ({
       fail('Não foi possível identificar um único SKU para manter o adicional. Revise o vínculo no catálogo.');
     }
     const sku = candidates[0];
+    if (assertRetainedProduct) await assertRetainedProduct(sku.id);
     if (sku.remote_stock_id && retainedMovements.length === 0) {
       fail('O adicional ainda não tem baixa de estoque identificável. Revise o pedido antes de separá-lo.');
     }
@@ -159,7 +160,7 @@ export const createOrderItemProductCancellation = ({
           movement.custo_unitario_centavos == null ? null : Number(movement.custo_unitario_centavos),
           movement.custo_total_centavos == null ? null : Number(movement.custo_total_centavos),
           `Estorno do item ${itemId} com adicional ${modifier.name} mantido: ${reasonLabel}`,
-          movement.responsavel_id, now, item.order_id, itemId, String(movement.id),
+          stockActorId || movement.responsavel_id, now, item.order_id, itemId, String(movement.id),
           movement.produto_id, movement.empresa_id],
       });
       if (Number(restored.rowsAffected) === 1) {
@@ -190,14 +191,14 @@ export const createOrderItemProductCancellation = ({
       sql: `INSERT INTO audit_logs
               (id, action, details, table_number, origin, author_id, author_name, timestamp)
             VALUES (?, 'order_item_product_cancelled_modifier_kept', ?, ?, 'pdv', ?, ?, ?)`,
-      args: [randomUUID(), JSON.stringify({ ownerAlertVersion: 1, itemId, keepModifierId,
+      args: [createId(), JSON.stringify({ ownerAlertVersion: 1, itemId, keepModifierId,
         itemName: `${item.product_name || 'item'} (adicional ${modifier.name} mantido)`, keptSkuId: sku.id,
         splitItemId, quantity: item.quantity, historicalModifierPrice: Number(modifier.price || 0),
         reasonCode, reasonLabel, reasonNotes, inventoryReversalCount: reversedCount }),
       String(item.table_number || cancelContext?.tableNumber || ''), session?.id || null,
       session?.name || 'Superadmin', new Date().toISOString()],
     });
-    await tx.commit();
+    if (!transaction) await tx.commit();
     result = { orderId: item.order_id, item: {
       id: splitItemId, orderId: item.order_id, productId: sku.id,
       categoryId: sku.category_id || '', name: sku.name,
@@ -210,12 +211,12 @@ export const createOrderItemProductCancellation = ({
       tableNumber: Number(item.table_number || cancelContext?.tableNumber || 0),
       itemName: `${item.product_name || 'item'} (adicional ${modifier.name} mantido)`,
       quantity: Number(item.quantity || 0), sellerName: session?.name || 'Superadmin',
-      sellerPermission: 'super_admin', reasonLabel, reasonNotes,
+      sellerPermission: session?.permission || 'super_admin', reasonLabel, reasonNotes,
     });
     void dispatchCancellationAlerts();
     return result;
   } catch (error) {
-    try { await tx.rollback(); } catch { /* transaction already completed */ }
+    try { if (!transaction) await tx.rollback(); } catch { /* transaction already completed */ }
     throw error;
   }
 };

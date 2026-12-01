@@ -1,8 +1,4 @@
-export const CANCEL_REASONS = [
-  { code: 'cliente_desistiu', label: 'Cliente desistiu' },
-  { code: 'pedido_por_engano', label: 'Pedido por engano' },
-  { code: 'produto_indisponivel', label: 'Produto indisponível' },
-  { code: 'erro_preparo', label: 'Erro de preparo' },
-  { code: 'correcao_administrativa', label: 'Correção administrativa' },
-  { code: 'outro', label: 'Outro motivo' },
-];
+import reasons from '../../server/jax/cancellation-reasons.json';
+
+export const CANCEL_REASONS = reasons.item;
+export const PAYMENT_CANCEL_REASONS = reasons.payment;

@@ -1,3 +1,4 @@
+import { PAYMENT_CANCEL_REASONS } from '../../lib/order-cancel-reasons';
 import { useCheckoutPaymentDraft } from '../../lib/use-checkout-payment-draft';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -30,14 +31,7 @@ const SELF_SERVICE_SELLER = {
   permission: 'operator',
 } as const;
 
-const PAYMENT_CANCEL_REASONS = [
-  { code: 'forma_errada', label: 'Forma errada' },
-  { code: 'valor_errado', label: 'Valor errado' },
-  { code: 'mesa_errada', label: 'Mesa errada' },
-  { code: 'cliente_desistiu', label: 'Cliente desistiu' },
-  { code: 'correcao_administrativa', label: 'Correção administrativa' },
-  { code: 'outro', label: 'Outro motivo' },
-];
+
 
 const paymentMethodLabels: Record<PaymentMethod, string> = {
   credit: 'Crédito',

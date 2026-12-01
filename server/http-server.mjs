@@ -1,9 +1,10 @@
 import { createServer } from 'node:http';
 import { sendJson } from './http.mjs';
 
-export function startBffServer({ port, handleLio, handleApi, serveStatic }) {
+export function startBffServer({ port, handleLio, handleJax, handleApi, serveStatic }) {
   return createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    if (handleJax && await handleJax(req,res,url)) return;
     if (await handleLio(req, res, url)) return;
     if (url.pathname.startsWith('/api/')) {
       await handleApi(req, res, url);
