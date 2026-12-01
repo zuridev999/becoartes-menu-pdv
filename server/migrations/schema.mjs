@@ -360,6 +360,15 @@ const runStep = async (db, step) => {
   await db.execute(`ALTER TABLE ${quoteIdentifier(step.table)} ADD COLUMN ${quoteIdentifier(step.column)} ${step.definition}`);
 };
 
+export async function assertMigrationsApplied(db) {
+  const applied = await getAppliedMigrations(db);
+  for (const migration of SCHEMA_MIGRATIONS) {
+    if (applied.get(migration.id) !== checksumMigration(migration)) {
+      throw new Error('BFF migration missing or changed.');
+    }
+  }
+}
+
 export const runSchemaMigrations = async (db, migrations = SCHEMA_MIGRATIONS) => {
   await ensureMigrationLedger(db);
   const applied = await getAppliedMigrations(db);

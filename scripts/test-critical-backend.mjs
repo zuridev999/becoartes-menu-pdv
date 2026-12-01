@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateKeyPairSync, sign as signSignature } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign as signSignature } from 'node:crypto';
 import { createClient } from '@libsql/client';
 
 const commissioned = process.argv.includes('--commission-origin-fixture');
@@ -13,7 +13,10 @@ const dbFile = join(tmpdir(), `becoartes-critical-${process.pid}.db`);
 const dbUrl = `file:${dbFile}`;
 
 const env = {
-  ...process.env,
+  PATH: process.env.PATH,
+  COMANDA_ACCESS_PIN: '116633',
+  OS_CHECKLIST_ALERTS_URL: `${baseUrl}/synthetic-checklist-alerts`,
+  DELIVERY_OS_CRM_SYNC: 'disabled',
   PDV_ORIGIN_INSTALLATION: '',
   PORT: String(port),
   TURSO_DATABASE_URL: dbUrl,
@@ -181,6 +184,7 @@ const seedCatalogAndStock = async () => {
 const getScalar = async (sql, args = []) => {
   const db = createClient({ url: dbUrl });
   try {
+    await db.execute('PRAGMA busy_timeout=5000');
     const result = await db.execute({ sql, args });
     return result.rows[0] || {};
   } finally { db.close(); }
@@ -211,6 +215,9 @@ let stderr = '';
 
 try {
   rmSync(dbFile, { force: true });
+  const setupDb = createClient({url: dbUrl});
+  await setupDb.execute('PRAGMA journal_mode=WAL');
+  setupDb.close();
   const boot = async () => {
     child = spawn(process.execPath, ['server/bff.mjs'], {
       cwd: process.cwd(),
@@ -230,13 +237,34 @@ try {
     child.kill('SIGTERM');
     await stopped;
     const fixture=createClient({url:dbUrl});
-    await fixture.execute("PRAGMA journal_mode=WAL");
     await fixture.execute("CREATE TABLE IF NOT EXISTS empresas (id TEXT PRIMARY KEY, slug TEXT, status TEXT)");
     await fixture.execute("INSERT INTO empresas(id,slug,status) VALUES ('empresa_test','becoartes','ativo')");
     fixture.close();
-    execFileSync(process.execPath,['scripts/commission-pdv-origin-local.mjs',dbFile,'empresa_test','--commission-local'],{stdio:'pipe'});
     env.PDV_ORIGIN_INSTALLATION='becoartes-operational';
     env.OS_TENANT_SLUG='becoartes';
+    const fingerprint = (id) => createHash('sha256').update(JSON.stringify([
+      new URL(dbUrl).href, 'becoartes-operational', id, 'becoartes',
+    ])).digest('hex');
+    env.PDV_ORIGIN_TARGET_SHA256=fingerprint('empresa_test');
+    const commission = (args,overrides={}) => JSON.parse(execFileSync(process.execPath,[
+      'server/origins/commission-cli.mjs', ...args,
+    ],{env:{...env,...overrides},stdio:['ignore','pipe','pipe'],encoding:'utf8'}));
+    const ledger = createClient({url: dbUrl});
+    const migration = (await ledger.execute("SELECT id, checksum FROM schema_migrations ORDER BY id DESC LIMIT 1")).rows[0];
+    await ledger.execute({sql:"UPDATE schema_migrations SET checksum='invalid_fixture' WHERE id=?",args:[migration.id]});
+    assert.throws(()=>commission(['--confirm=becoartes-operational']));
+    await ledger.execute({sql:"UPDATE schema_migrations SET checksum=? WHERE id=?",args:[migration.checksum,migration.id]});
+    ledger.close();
+    assert.equal(commission(['--check']).active,false);
+    assert.throws(()=>commission(['--confirm=other']));
+    assert.throws(()=>commission(['--confirm=becoartes-operational','--tenant=other']));
+    assert.throws(()=>commission(['--confirm=becoartes-operational'],{PDV_ORIGIN_TARGET_SHA256:'0'.repeat(64)}));
+    assert.throws(()=>commission(['--confirm=becoartes-operational'],{OS_EMPRESA_ID:'other',PDV_ORIGIN_TARGET_SHA256:fingerprint('other')}));
+    assert.throws(()=>commission(['--check'],{TURSO_DATABASE_URL:'',VITE_TURSO_DATABASE_URL:dbUrl}));
+    assert.equal(commission(['--check']).active,false);
+    assert.equal(commission(['--confirm=becoartes-operational']).commissioned,true);
+    assert.equal(commission(['--confirm=becoartes-operational']).commissioned,false);
+    assert.equal(commission(['--check']).active,true);
     await boot();
   }
 

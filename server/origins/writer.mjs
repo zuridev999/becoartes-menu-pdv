@@ -1,4 +1,4 @@
-import { becoartesInstallation, originSources, referenceGuards } from './schema.mjs';
+import { becoartesInstallation, originSources, originSchema, referenceGuards } from './schema.mjs';
 
 const reference = /^[a-zA-Z0-9_-]{1,100}$/;
 export function originBinding({ installation, empresaId, slug }) {
@@ -16,7 +16,7 @@ export function originBinding({ installation, empresaId, slug }) {
   return Object.freeze({ installation: becoartesInstallation, empresaId, slug: 'becoartes' });
 }
 
-async function company(tx, binding) {
+export async function verifyOriginCompany(tx, binding) {
   const result = await tx.execute({
     sql: `SELECT id FROM empresas WHERE id=? AND slug='becoartes' AND status='ativo'
     AND (SELECT count(*) FROM empresas WHERE slug='becoartes')=1`,
@@ -26,7 +26,7 @@ async function company(tx, binding) {
 }
 
 async function verifyCommission(tx, binding) {
-  await company(tx, binding);
+  await verifyOriginCompany(tx, binding);
   const result = await tx.execute({
     sql: `SELECT commissioned_at FROM pdv_origin_installations WHERE installation=? AND empresa_id=?
     AND julianday(commissioned_at)<=julianday('now')`,
@@ -35,12 +35,31 @@ async function verifyCommission(tx, binding) {
   if (result.rows.length !== 1) throw new Error('PDV origin installation is uncommissioned or inconsistent.');
 }
 
+// SQLite omits IF NOT EXISTS in sqlite_schema. Compare the actual definitions
+// so similarly named disabled or stale triggers cannot satisfy activation.
+export async function verifyOriginGuards(tx) {
+  const stored = await tx.execute(
+    "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name LIKE 'pdv_origin_%'",
+  );
+  const definitions = new Set(stored.rows.map((row) => row.sql));
+  const expected = [
+    ...originSchema.filter((sql) => sql.startsWith('CREATE TRIGGER ')),
+    ...referenceGuards.map((guard) => guard.sql),
+  ];
+  if (
+    !expected.every((sql) => definitions.has(sql.replace('CREATE TRIGGER IF NOT EXISTS ', 'CREATE TRIGGER ')))
+  ) {
+    throw new Error('PDV origin guards missing or changed.');
+  }
+}
+
 // Called by the commissioning entry point, never as a side effect of BFF startup.
 export async function commissionOrigin(tx, configuration) {
   const binding = originBinding(configuration);
   if (!binding) throw new Error('Missing PDV origin installation.');
-  await company(tx, binding);
+  await verifyOriginCompany(tx, binding);
   for (const guard of referenceGuards) await tx.execute(guard.sql);
+  await verifyOriginGuards(tx);
   // Preparing statements resolves the trigger bodies even when no operational rows exist.
   for (const source of originSources) await tx.execute(`UPDATE ${source} SET id=id WHERE 0`);
   const existing = await tx.execute({
@@ -130,11 +149,7 @@ export function createOriginWriter(client, configuration) {
       const tx = await client.transaction('read');
       try {
         await verifyCommission(tx, binding);
-        const checks = await tx.execute(
-          "SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'pdv_origin_bound_%'",
-        );
-        if (!referenceGuards.every((g) => checks.rows.some((row) => row.name === g.name)))
-          throw new Error('PDV origin reference guards missing.');
+        await verifyOriginGuards(tx);
         await tx.commit();
         ready = true;
       } finally {

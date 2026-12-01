@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createSavedDiscountService, formatSavedDiscount } from './tables/saved-discount.mjs';
 import { createOriginWriter } from './origins/writer.mjs';
-import { createClient } from '@libsql/client';
+import { runtimeDatabase } from './runtime-database.mjs';
 import { runSchemaMigrations } from './migrations/schema.mjs';
 import { createApiHandler } from './routes/api-router.mjs';
 import { createAccessGuards, createRouteAccessEnforcer } from './routes/access-policy.mjs';
@@ -65,9 +65,8 @@ const distDir = join(rootDir, 'dist');
 const port = Number(process.env.PORT || 80);
 const startedAt = Date.now();
 
-const tursoUrl = process.env.TURSO_DATABASE_URL || process.env.VITE_TURSO_DATABASE_URL;
-const tursoAuthToken = process.env.TURSO_AUTH_TOKEN || process.env.VITE_TURSO_AUTH_TOKEN;
-const isLocalLibsqlUrl = /^file:/i.test(String(tursoUrl || ''));
+const databaseConfig = runtimeDatabase(process.env);
+const isLocalLibsqlUrl = databaseConfig.isLocal;
 const OS_EMPRESA_ID = process.env.OS_EMPRESA_ID || process.env.VITE_OS_EMPRESA_ID || 'e19cbcce-b2a7-4cc1-bf70-c06d2f8feb8a';
 const OS_TENANT_SLUG = process.env.OS_TENANT_SLUG || process.env.VITE_OS_TENANT_SLUG || 'becoartes';
 const OS_SYSTEM_USER_ID = process.env.OS_SYSTEM_USER_ID || process.env.VITE_OS_SYSTEM_USER_ID || '';
@@ -167,14 +166,7 @@ const APP_BUILD_DATE = process.env.APP_BUILD_DATE || process.env.VITE_APP_BUILD_
 const HEALTH_DB_TIMEOUT_MS = Math.max(250, Number(process.env.HEALTH_DB_TIMEOUT_MS || 3000));
 const BUSINESS_TIME_ZONE = resolveBusinessTimeZone(process.env.BUSINESS_TIME_ZONE);
 
-if (!tursoUrl || (!tursoAuthToken && !isLocalLibsqlUrl)) {
-  throw new Error('Missing Turso configuration for BFF runtime.');
-}
-
-const databaseClient = createClient({
-  url: tursoUrl,
-  ...(tursoAuthToken ? { authToken: tursoAuthToken } : {}),
-});
+const databaseClient = databaseConfig.connect();
 
 const originWriter = createOriginWriter(databaseClient, {
   installation: process.env.PDV_ORIGIN_INSTALLATION,

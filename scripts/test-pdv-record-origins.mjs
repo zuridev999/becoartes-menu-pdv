@@ -187,6 +187,10 @@ try {
     ),
     0,
   );
+  await raw.execute('DROP TRIGGER pdv_origin_menu_before_update');
+  await raw.execute('CREATE TRIGGER pdv_origin_menu_before_update BEFORE UPDATE ON menu BEGIN SELECT 1; END');
+  await assert.rejects(createOriginWriter(raw, binding).activate(), /guards missing or changed/);
+  assert.throws(() => invoke('tenantA'), /failed/i);
   const bff = await readFile('server/bff.mjs', 'utf8');
   assert.match(bff, /const db = originWriter\.db/);
   assert.match(bff, /await runSchemaMigrations\(databaseClient\);\s*await originWriter.activate\(\);/);

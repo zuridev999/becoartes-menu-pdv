@@ -38,6 +38,18 @@ O CRM do OS emite cupons em `src/app/actions/crm.ts` (geração manual e de camp
 ## Execução local e integração
 
 1. Aplicar as migrações normais do BFF em uma base sintética isolada com o identificador da instalação desativado. Preencher localmente a empresa fictícia ativa e o slug. A migração não comissiona a instalação.
-2. Com autorização para essa base, executar `node scripts/commission-pdv-origin-local.mjs /caminho/fixture.sqlite ID_SINTETICO --commission-local`. O utilitário aceita um arquivo local existente. Verifica o vínculo, compila os guards e grava uma vez o instante UTC. A repetição válida conserva o marker anterior. Para banco remoto, a equipe responsável pela implantação precisa de um executor administrativo próprio que chame `commissionOrigin` dentro de uma transação de escrita com o vínculo verificado.
+2. Com autorização para essa base, executar `node scripts/commission-pdv-origin-local.mjs /caminho/fixture.sqlite ID_SINTETICO --commission-local`. O utilitário aceita um arquivo local existente. Verifica o vínculo, compila os guards e grava uma vez o instante UTC. A repetição válida conserva o marker anterior.
 3. No BFF da instalação, configurar `PDV_ORIGIN_INSTALLATION=becoartes-operational`, `OS_EMPRESA_ID` e `OS_TENANT_SLUG=becoartes`. O processo recusa habilitar a gravação atestada diante de marker, empresa ou guards inconsistentes. A integração do OS lê os contratos no mesmo banco.
 4. Rodar `node scripts/test-pdv-record-origins.mjs` e `node scripts/test-critical-backend.mjs --commission-origin-fixture`. A primeira suíte cobre duas empresas, clientes concorrentes, legado, retry, rollback, exclusão e reinício. A segunda executa o BFF HTTP e confere as cinco origens. Ambas criam e removem bancos temporários locais.
+
+## Comissionamento administrativo no rollout conjunto
+
+A imagem contém `server/origins/commission-cli.mjs`. Primeiro aplicar as migrações do BFF com o escritor atestado desligado. Em seguida iniciar um processo administrativo descartável da mesma imagem, com o ambiente oficial de servidor (`TURSO_DATABASE_URL`, credencial de Turso, `OS_EMPRESA_ID`, `OS_TENANT_SLUG=becoartes`, `PDV_ORIGIN_INSTALLATION=becoartes-operational`). Usar o ambiente já provisionado no serviço e o fingerprint aprovado de forma independente no manifesto. A CLI não recebe URL, credencial ou empresa por argumento.
+
+O valor de `PDV_ORIGIN_TARGET_SHA256` é o SHA-256 em hexadecimal minúsculo dos bytes UTF-8 de `JSON.stringify([new URL(urlAprovada).href, "becoartes-operational", empresaIdAprovada, "becoartes"])`. A equipe do rollout fornece o valor a partir da configuração esperada já atestada. Copiar a configuração desconhecida do alvo para construir esse valor anularia a verificação. A URL remota precisa usar HTTPS ou libSQL com TLS, sem usuário, senha, query ou fragmento.
+
+1. Rodar `node server/origins/commission-cli.mjs --check` no processo administrativo. Confere o fingerprint, os checksums de todas as migrações do BFF e a empresa ativa única. A transação é somente leitura.
+2. Após a autorização do responsável, rodar `node server/origins/commission-cli.mjs --confirm=becoartes-operational` na mesma configuração. A CLI prepara os guards e grava o instante UTC. Repetir o comando conserva o primeiro instante.
+3. Confirmar `active: true` em `--check` e iniciar o BFF com a instalação configurada. A primeira evidência funcional em produção cabe à implantação coordenada. Uma credencial do Jax continua dependendo de ativação e recibo no OS.
+
+A suíte HTTP verifica a CLI real com arquivo local sintético, duas execuções, fingerprint divergente, empresa trocada, confirmação incorreta, argumentos adicionais e configuração exclusiva do frontend. Credenciais remotas e URL real não participam desses testes.
