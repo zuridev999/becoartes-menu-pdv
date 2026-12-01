@@ -19,7 +19,7 @@ git archive "$SHA" -- . ':(exclude,glob)**/.env*' ':(exclude,glob)**/*.db*' \
   "${SSH[@]}" "$HOST" "tar -xf - -C '$STAGE'"
 ```
 
-Os comandos seguintes rodam no mesmo shell Bash da VPS. Defina `SHA` pelo manifesto aprovado. Carregue, pelo mecanismo protegido de configuração do release, `OS_EMPRESA_ID`, `OS_TENANT_SLUG=becoartes`, `PDV_ORIGIN_INSTALLATION=becoartes-operational`, `PDV_ORIGIN_TARGET_SHA256`, `JAX_PDV_PUBLIC_KEY_SOURCE` e `JAX_PDV_PUBLIC_KEY_SHA256`. O primeiro fingerprint vem do manifesto independente do banco, empresa e instalação. O segundo é SHA-256 do DER SPKI da chave pública Ed25519. A chave privada permanece na unidade da ponte. [Contrato de comissionamento](pdv-record-origins.md)
+Os comandos seguintes rodam no mesmo shell Bash da VPS. Defina `SHA` pelo manifesto aprovado. Carregue pelo mecanismo protegido do release `JAX_PDV_PUBLIC_KEY_SOURCE` e `JAX_PDV_PUBLIC_KEY_SHA256`, o caminho da chave pública Ed25519 e o SHA-256 independente do seu DER SPKI. O preflight abaixo compara os vínculos derivados dentro de cada contêiner, consulta o cadastro ativo da empresa e grava quatro parâmetros no diretório privado do staging. Para conferir apenas a leitura, use `scripts/prepare-jax-pdv-binding.sh --check` na VPS. A chave privada permanece na unidade da ponte. [Contrato de comissionamento](pdv-record-origins.md)
 
 ```bash
 set -euo pipefail
@@ -32,6 +32,11 @@ PROJECT=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"
 test "$PROJECT" = becoartes-operational-release
 test -f "$LIVE/.env" && test -f "$STAGE/docker-compose.yml"
 test "$(cat "$STAGE/VERSION")" = 1.35.0
+"$STAGE/scripts/prepare-jax-pdv-binding.sh" "$STAGE/jax-binding.env"
+set -a
+source "$STAGE/jax-binding.env"
+set +a
+export JAX_PDV_PUBLIC_KEY_SOURCE JAX_PDV_PUBLIC_KEY_SHA256
 test "$(openssl pkey -pubin -in "$JAX_PDV_PUBLIC_KEY_SOURCE" -outform DER | sha256sum | cut -d' ' -f1)" = "$JAX_PDV_PUBLIC_KEY_SHA256"
 export VITE_APP_VERSION=v1.35.0 VITE_APP_COMMIT="${SHA:0:7}"
 export VITE_APP_BUILD_DATE=$(date -u +%FT%TZ)
@@ -55,6 +60,7 @@ docker stop "$SVC"
 "${DC[@]}" run --rm -T --no-deps "$SVC" node --input-type=module - <<'JS'
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {commissionTarget} from './server/origins/commission-target.mjs';
 import {runtimeDatabase} from './server/runtime-database.mjs';
 import {originBinding,verifyOriginCompany} from './server/origins/writer.mjs';
 import {SCHEMA_MIGRATIONS,runSchemaMigrations,assertMigrationsApplied} from './server/migrations/schema.mjs';
@@ -62,10 +68,9 @@ const env=process.env;
 const binding=originBinding({installation:env.PDV_ORIGIN_INSTALLATION,empresaId:env.OS_EMPRESA_ID,slug:env.OS_TENANT_SLUG});
 assert.ok(binding);
 const cfg=runtimeDatabase(env,{serverOnly:true});
-const url=new URL(cfg.url);
-assert.ok(['libsql:','https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash);
+const url=commissionTarget(cfg.url);
 const pin=createHash('sha256').update(JSON.stringify([url.href,binding.installation,binding.empresaId,binding.slug])).digest('hex');
-assert.equal(pin,env.PDV_ORIGIN_TARGET_SHA256);
+assert.ok(pin === env.PDV_ORIGIN_TARGET_SHA256, "Vínculo de destino divergente");
 const db=cfg.connect();
 try {
   const tx=await db.transaction('write');

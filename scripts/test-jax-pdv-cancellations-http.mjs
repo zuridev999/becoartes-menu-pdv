@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -8,13 +8,12 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createClient } from '@libsql/client';
-import { commissionOrigin, createOriginWriter } from '../server/origins/writer.mjs';
 import { setJaxPdvGrant } from '../server/jax/grants.mjs';
 
 const script = fileURLToPath(new URL('../server/bff.mjs', import.meta.url));
 const dir = await mkdtemp(join(tmpdir(), 'jax-pdv-http-'));
 const url = pathToFileURL(join(dir, 'synthetic.sqlite')).href;
-const db = createClient({ url });
+let db;
 const tenant = 'empresa_a', actorId = 'technical_a', ownerId = 'owner_a';
 const installation = 'becoartes-operational';
 const permissions = ['cancelPayment', 'cancelTableItem', 'cancelTableItemAsOwner', 'viewOtherOperatorTables'];
@@ -135,49 +134,6 @@ async function inWriteTransaction(work) {
   finally { tx.close(); }
 }
 
-async function seed() {
-  const binding = {installation, empresaId:tenant, slug:'becoartes'};
-  await db.execute('CREATE TABLE IF NOT EXISTS empresas(id TEXT PRIMARY KEY,slug TEXT,status TEXT)');
-  await db.batch([
-    write("INSERT INTO empresas VALUES(?, 'becoartes','ativo'),('empresa_b','outra','ativo')",tenant),
-    write("INSERT INTO users(id,empresa_id,nome,role,ativo) VALUES(?,?,'Titular','super_admin',1),(?,?,'Jax','service_jax',1),('person_b','empresa_b','Pessoa B','operator',1)",ownerId,tenant,actorId,tenant),
-    write("INSERT INTO categories(id,name) VALUES('cat','Synthetic')"),
-    write("INSERT INTO tables(id,number,status) VALUES('table_a','91','occupied'),('table_b','92','occupied')"),
-    write("INSERT INTO estoque_produtos(id,empresa_id,nome,quantidade_atual,estoque_minimo) VALUES('base',?,'Base',10,0),('extra',?,'Adicional',7,0),('stock_b','empresa_b','B',41,0)",tenant,tenant),
-    write("INSERT INTO table_payments(id,table_id,table_number,seller_id,method,amount) VALUES('foreign_payment','table_b',92,'os:person_b','Dinheiro',39)"),
-    write("INSERT INTO orders(id,table_id,total,status,created_by_id) VALUES('foreign_order','table_b',23,'open','os:person_b')"),
-    write("INSERT INTO menu(id,name,price,category_id,remote_stock_id) VALUES('foreign_sku','B',23,'cat','stock_b')"),
-    write("INSERT INTO order_items(id,order_id,product_id,quantity,price_at_time,selected_modifiers) VALUES('foreign_item','foreign_order','foreign_sku',1,23,'[]')"),
-  ], 'write');
-  await inWriteTransaction(tx => commissionOrigin(tx,binding));
-  const writer = createOriginWriter(db,binding);
-  await writer.activate();
-  const scoped = writer.db;
-  await scoped.batch([
-    write("INSERT INTO menu(id,name,price,category_id,visible,remote_stock_id) VALUES('base_sku','Base',15,'cat',1,'base'),('extra_sku','Adicional',4,'cat',1,'extra')"),
-    write("INSERT INTO table_payments(id,table_id,table_number,seller_id,method,amount,status) VALUES('local_payment','table_a',91,?,'Dinheiro',21,'active'),('qr_qrpay_online','table_a',91,'pagbank','PIX',7,'active')",'os:'+ownerId),
-  ],'write');
-
-  const priorStock = {base:15,extra:9};
-  const modifier = {id:'add_1',name:'Adicional',price:4,linkedProductId:'extra_sku'};
-  for (const [id, quantity, modifiers] of [['whole',2,[]],['minus_extra',1,[modifier]],['keep_extra',1,[modifier]],['rollback',1,[]]]) {
-    const sum = quantity * (15 + (modifiers.length ? 4 : 0));
-    await scoped.batch([
-      write("INSERT INTO orders(id,table_id,total,status,created_by_id) VALUES(?, 'table_a',?, 'open',?)",'order_'+id,sum,'os:'+ownerId),
-      write('INSERT INTO order_items(id,order_id,product_id,quantity,price_at_time,selected_modifiers) VALUES(?,?,?, ?,15,?)',id,'order_'+id,'base_sku',quantity,JSON.stringify(modifiers)),
-    ],'write');
-    for (const [source,qty,kind,description] of [
-      ['base',quantity,'product','Saída sintética'], ...(modifiers.length ? [['extra',quantity,'modifier','Saída sintética | Opcional Adicional']] : []),
-    ]) {
-      await db.execute(write("INSERT INTO estoque_movimentacoes(id,empresa_id,produto_id,tipo_movimentacao,quantidade,quantidade_anterior,quantidade_nova,custo_unitario_centavos,custo_total_centavos,motivo,responsavel_id,created_at,order_id,order_item_id,origem,source_item_id,source_item_kind) VALUES(?,?,?,'saida',?,?,?,120,?,?,?,1,?,?,'pdv',?,?)",
-        id+'_'+source,tenant,source,qty,priorStock[source],priorStock[source]-qty,120*qty,description,ownerId,'order_'+id,id,source+'_sku',kind));
-      priorStock[source] -= qty;
-    }
-  }
-  await inWriteTransaction(tx => setJaxPdvGrant(tx,{tenant,installation,actorId,credentialId,grantId,permissions,
-    enabled:true,expectedGrantId:null,ownerId}));
-}
-
 async function assertSqlEffectOnce(body, expectedReversals) {
   const before = await receipts();
   const initial = await success(body);
@@ -219,13 +175,19 @@ async function stocksAndBalances() {
 
 try {
   await writeFile(publicKeyFile, publicKey.export({format:'pem',type:'spki'}),{mode:0o600});
+  db = createClient({url});
   await db.execute('PRAGMA journal_mode=WAL');
+  db.close();
   port = await freePort();
   baseUrl = 'http://127.0.0.1:' + port;
   await boot(false);
   await stop();
-  await seed();
+  const fixture = fileURLToPath(new URL('./fixtures/jax-pdv-cancellations.mjs', import.meta.url));
+  execFileSync(process.execPath, [fixture, url, JSON.stringify({
+    tenant, installation, actorId, credentialId, grantId, permissions, ownerId,
+  })], {cwd:dir});
   await boot(true);
+  db = createClient({url});
 
   const pay = command('cancel_partial_payment',{paymentId:'local_payment'});
   const before = await stocksAndBalances();
@@ -289,8 +251,10 @@ try {
     assert.equal(row.author_id, actorId);
     assert.equal(JSON.parse(row.details).reasonCode, reason.reasonCode);
   }
+  db.close();
   await stop();
   await boot(true);
+  db = createClient({url});
   const replayAfterRestart = await success(product);
   assert.equal(replayAfterRestart.replayed,true);
   assert.equal(replayAfterRestart.receiptId,productReceipt);
@@ -324,6 +288,6 @@ try {
   console.log('OK: quatro cancelamentos por HTTP no BFF local, duas empresas, saldo/estoque, estorno online recusado, recibos únicos, repetição, rollback e revogação.');
 } finally {
   await stop();
-  db.close();
+  db?.close();
   await rm(dir,{recursive:true,force:true});
 }

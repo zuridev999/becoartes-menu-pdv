@@ -8,6 +8,15 @@ import { createClient } from '@libsql/client';
 import { becoartesInstallation, originSchema, originSources } from '../server/origins/schema.mjs';
 import { createOriginWriter } from '../server/origins/writer.mjs';
 
+import { commissionTarget } from '../server/origins/commission-target.mjs';
+
+assert.equal(commissionTarget('http://becoartes-libsql:8080').href, 'http://becoartes-libsql:8080/');
+assert.equal(commissionTarget('libsql://synthetic.invalid').hostname, 'synthetic.invalid');
+for (const unsafe of ['http://other:8080/', 'http://becoartes-libsql:80/', 'http://becoartes-libsql:8080/other',
+  'https://fixture.invalid/?query=1', 'https://u:p@fixture.invalid/', 'file:/tmp/unapproved']) {
+  assert.throws(() => commissionTarget(unsafe));
+}
+
 const dir = await mkdtemp(join(tmpdir(), 'pdv-origin-test-')),
   file = join(dir, 'fixture.sqlite');
 const config = { url: pathToFileURL(file).href };
