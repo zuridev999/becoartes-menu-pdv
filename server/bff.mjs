@@ -8,7 +8,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID, scryptSync,
 import { createSavedDiscountService, formatSavedDiscount } from './tables/saved-discount.mjs';
 import { createOriginWriter } from './origins/writer.mjs';
 import { runtimeDatabase } from './runtime-database.mjs';
-import { runSchemaMigrations } from './migrations/schema.mjs';
+import { assertMigrationsApplied, runSchemaMigrations } from './migrations/schema.mjs';
 import { createApiHandler } from './routes/api-router.mjs';
 import { createAccessGuards, createRouteAccessEnforcer } from './routes/access-policy.mjs';
 import { createRouteHandlers } from './routes/handlers.mjs';
@@ -866,7 +866,13 @@ let databaseReadyPromise = null;
 const ensureDatabaseReady = () => {
   if (!databaseReadyPromise) {
     const initialize = process.env.BFF_DATABASE_BOOTSTRAP === 'validate'
-      ? () => db.execute('SELECT (SELECT count(*) FROM menu) AS menu_count, (SELECT count(*) FROM users) AS users_count, (SELECT count(*) FROM sellers) AS sellers_count')
+      ? async () => {
+          await db.execute('SELECT (SELECT count(*) FROM menu) AS menu_count, (SELECT count(*) FROM users) AS users_count, (SELECT count(*) FROM sellers) AS sellers_count');
+          if (process.env.PDV_ORIGIN_INSTALLATION) {
+            await assertMigrationsApplied(databaseClient);
+            await originWriter.activate();
+          }
+        }
       : ensureDatabase;
     databaseReadyPromise = initialize().catch((error) => {
       databaseReadyPromise = null;

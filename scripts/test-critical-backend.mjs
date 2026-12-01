@@ -266,6 +266,11 @@ try {
     assert.equal(commission(['--confirm=becoartes-operational']).commissioned,false);
     assert.equal(commission(['--check']).active,true);
     await boot();
+    const regularStopped = new Promise(resolve => child.once('exit', resolve));
+    child.kill('SIGTERM');
+    await regularStopped;
+    env.BFF_DATABASE_BOOTSTRAP = 'validate';
+    await boot();
   }
 
   const admin = await login('0719');
