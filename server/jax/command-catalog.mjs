@@ -49,7 +49,7 @@ function exactObject(object, required) {
       Object.keys(object).length!==required.length || !required.every(field=>Object.hasOwn(object,field))) invalid();
 }
 function validateText(value, schema) {
-  if (typeof value!=='string' || value!==value.trim() || /[\u0000-\u001f\u007f]/u.test(value) ||
+  if (typeof value!=='string' || value!==value.trim() || /\p{Cc}/u.test(value) ||
       value.length<schema.minLength || value.length>schema.maxLength ||
       (schema.pattern && !new RegExp(schema.pattern,'u').test(value))) invalid();
 }
