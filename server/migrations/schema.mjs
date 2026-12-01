@@ -1,4 +1,6 @@
 import { discountSchema, discountAuditSchema } from '../tables/saved-discount.mjs';
+import { jaxPdvGrantSchema } from '../jax/grants.mjs';
+import { jaxPdvReceiptSchema } from '../jax/cancellations.mjs';
 import { originSchema } from '../origins/schema.mjs';
 import { createHash } from 'node:crypto';
 import { qrPaymentSchema, qrPaymentActiveIndex } from '../payments/qr-payments.mjs';
@@ -298,6 +300,11 @@ export const SCHEMA_MIGRATIONS = [
     id: '20261201_0001_pdv_record_origins',
     description: 'Record installation origin for new writes from a commissioned PDV writer.',
     steps: originSchema.map(executeSql),
+  },
+  {
+    id: '20261201_0002_jax_cancellation_grants_receipts',
+    description: 'Store grants for technical PDV cancellations and native receipts.',
+    steps: [...jaxPdvGrantSchema,...jaxPdvReceiptSchema].map(executeSql),
   },
 ];
 

@@ -53,3 +53,14 @@ O valor de `PDV_ORIGIN_TARGET_SHA256` é o SHA-256 em hexadecimal minúsculo dos
 3. Confirmar `active: true` em `--check` e iniciar o BFF com a instalação configurada. A primeira evidência funcional em produção cabe à implantação coordenada. Uma credencial do Jax continua dependendo de ativação e recibo no OS.
 
 A suíte HTTP verifica a CLI real com arquivo local sintético, duas execuções, fingerprint divergente, empresa trocada, confirmação incorreta, argumentos adicionais e configuração exclusiva do frontend. Credenciais remotas e URL real não participam desses testes.
+
+## Efeitos dos comandos técnicos de cancelamento
+
+| Comando | Efeito e condições específicas |
+| --- | --- |
+| `cancel_partial_payment` | Cancela o recebimento local ativo. Pagamentos `qr_qrpay_*`, `pagbank_*`, vendedor PagBank e IDs de intenção Lio ficam com o adquirente. |
+| `cancel_order_item` | Cancela a linha, repõe as baixas pelo custo histórico, recalcula o pedido e libera a mesa se o serviço nativo a considerar vazia. Solicitações de serviço que seriam encerradas sem comprovação de empresa impedem a liberação. |
+| `cancel_item_modifier` | Retira o adicional identificado e repõe somente as baixas correspondentes, preservando o restante da linha. |
+| `cancel_item_product` | Mantém o adicional identificado como SKU independente com preço histórico, transfere a baixa mantida e devolve as demais quantidades. |
+
+A operação exige procedência no registro de pagamento ou no item e pedido. Outros registros vivos que compartilham a mesa ou o pedido precisam concordar sobre a empresa. O produto principal e o SKU mantido admitem origem do escritor ou vínculo inequívoco por estoque/ficha. Qualquer vínculo divergente impede o comando. A transação grava o movimento compensatório, o ator técnico, a auditoria e o recibo. A liberação verifica novamente o prazo da prova antes do commit. O teste de domínio está em `scripts/test-jax-pdv-cancellation-service.mjs`.

@@ -152,7 +152,7 @@ export const createOrderItemModifierCancellation = ({
     itemName: `adicional ${modifier.name}`,
     quantity: Number(row.quantity || 0),
     sellerName: session?.name || 'Superadmin',
-    sellerPermission: 'super_admin',
+    sellerPermission: session?.permission || 'super_admin',
     reasonLabel,
     reasonNotes,
   });
