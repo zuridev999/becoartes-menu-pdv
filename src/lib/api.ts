@@ -152,7 +152,7 @@ export type CustomerTabOrderContext = {
   sourceTableNumber: number;
 };
 
-const getSessionToken = () => {
+export const getSessionToken = () => {
   if (typeof localStorage === 'undefined') return '';
   return localStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '';
 };
@@ -1044,7 +1044,7 @@ export const AppApi = {
         terminalId: identity.id,
         terminalPublicKey: identity.publicKeyJwk,
       };
-      const challenge = await postJson<{ valid: boolean; challenge?: string | null }>('/api/pdv-terminal/challenge', { terminalId: identity.id });
+      const challenge = await postJson<{ valid: boolean; challenge?: string | null }>('/api/pdv-terminal/challenge', { terminalId: identity.id }, { signal: createRequestTimeoutSignal() });
       if (challenge.valid && challenge.challenge) {
         terminalPayload = {
           ...terminalPayload,
@@ -1060,7 +1060,7 @@ export const AppApi = {
       sellerId,
       view: getCurrentView(),
       ...terminalPayload,
-    });
+    }, { signal: createRequestTimeoutSignal() });
   },
 
   async authorizePdvTerminal(adminPin: string) {
@@ -1383,6 +1383,13 @@ export const OpsApi = {
 
   updateTableStatus(tableId: string, status: string) {
     return postJson<{ status: string }>('/api/tables/status', { tableId, status });
+  },
+
+  cancelTable(table: Table, reasonCode: string, reasonNotes: string) {
+    return postJson<{ tableId: string; status: 'available' }>('/api/tables/cancel', {
+      tableId: table.id, sessionRevision: table.qrSessionRevision || 1,
+      itemIds: table.orders.map(item => item.id), reasonCode, reasonNotes,
+    });
   },
 
   clearTable(tableId: string, onlyIfEmpty = false) {

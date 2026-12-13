@@ -31,9 +31,11 @@ import { buildPdvCatalogCategories, getPdvCategoriesById, getPdvProductCategoryI
 import { TableDispatchFooter, TableProductSearchHeader } from '../../components/pdv/TableOrderControls';
 import { TableOrderItemCard } from '../../components/pdv/TableOrderItemCard';
 import { TableOrderDetailsDialog } from '../../components/pdv/TableOrderDetailsDialog';
+import { CancellationReasonPicker } from '../../components/pdv/CancellationReasonPicker';
 import { CANCEL_REASONS } from '../../lib/order-cancel-reasons';
 import { cashCountTotalCents, emptyCashCount, type CashCount } from '../../lib/cash-count';
 import { CashRegisterDialog } from '../../components/pdv/CashRegisterDialog';
+import { CancelTableButton } from '../../components/pdv/CancelTableButton';
 import { TableNicknameEditor } from '../../components/pdv/TableNicknameEditor';
 import { PdvTableMap } from './PdvTableMap';
 import { getOnlinePaymentLabel, isOnlinePaidAwaitingConference } from '../../lib/online-payment';
@@ -301,6 +303,7 @@ export function PDVView() {
 
   // Auto-sync para o PDV em tempo real
   useEffect(() => {
+    if (!currentSeller) return;
     let isSyncing = false;
 
     const runSync = async (reason: string) => {
@@ -335,7 +338,7 @@ export function PDVView() {
       window.removeEventListener('online', handleResume);
       document.removeEventListener('visibilitychange', handleResume);
     };
-  }, [syncData]);
+  }, [currentSeller, syncData]);
 
   useEffect(() => {
     if (!currentSeller) {
@@ -1395,7 +1398,9 @@ export function PDVView() {
                         FINALIZAR CONTA
                       </button>
                     )}
-                    {isSuperAdmin && (
+                    {isSuperAdmin && (managedTable.orders.length > 0 || managedTable.customerTab || managedTable.payments?.length) ? (
+                      <CancelTableButton table={managedTable} onCancelled={() => setSelectedTable(null)} />
+                    ) : isSuperAdmin && (
                       <button
                         type="button"
                         onClick={async () => {
@@ -1869,7 +1874,7 @@ export function PDVView() {
               : `Remover ${cancelItemDialog.item.quantity}x ${cancelItemDialog.item.name} e seus adicionais da Mesa ${cancelItemDialog.tableNumber}. O total será recalculado.`}
             cancelLabel="Voltar"
             confirmLabel={cancelItemDialog.mode === 'product' ? 'Manter adicional' : cancelItemDialog.mode === 'modifier' ? 'Remover adicional' : 'Cancelar ambos'}
-            confirmDisabled={!cancelReasonCode || cancelReasonNotes.trim().length < 3}
+            confirmDisabled={!cancelReasonCode || (!isSuperAdmin && cancelReasonNotes.trim().length < 3)}
             onClose={() => {
               setCancelItemDialog(null);
               setCancelReasonCode('');
@@ -1926,33 +1931,8 @@ export function PDVView() {
               setExpandedOrderItemId(null);
             }}
           >
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {CANCEL_REASONS.map((reason) => (
-                  <button
-                    key={reason.code}
-                    type="button"
-                    onClick={() => setCancelReasonCode(reason.code)}
-                    className={`rounded-2xl border px-4 py-3 text-left text-[10px] font-black uppercase tracking-widest transition-all ${
-                      cancelReasonCode === reason.code
-                        ? 'border-rose-400 bg-rose-500/20 text-white shadow-lg shadow-rose-950/20'
-                        : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/25 hover:text-white'
-                    }`}
-                  >
-                    {reason.label}
-                  </button>
-                ))}
-              </div>
-              <textarea
-                value={cancelReasonNotes}
-                onChange={(event) => setCancelReasonNotes(event.target.value)}
-                placeholder="Justificativa obrigatória. Ex: cliente desistiu depois de pedir, item lançado em duplicidade..."
-                className="w-full min-h-20 glass rounded-2xl border-white/10 p-4 text-sm font-bold outline-none focus:border-rose-400/50"
-              />
-              <p className="text-[10px] font-black uppercase tracking-[0.24em] text-rose-200/80">
-                Selecione um motivo e escreva a justificativa antes de cancelar.
-              </p>
-            </div>
+            <CancellationReasonPicker code={cancelReasonCode} notes={cancelReasonNotes}
+              onCode={setCancelReasonCode} onNotes={setCancelReasonNotes} notesRequired={!isSuperAdmin} />
           </ActionDialog>
         )}
       </AnimatePresence>

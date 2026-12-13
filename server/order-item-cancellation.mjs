@@ -1,3 +1,5 @@
+import { stockReversalStatements } from './inventory/cancel-reversal.mjs';
+
 export const createWholeItemCancellation = ({
   db, assertSuperAdminItemCancellation, normalizeText, parseJsonArray, ensureTableAccess,
   resolveOSContext, osTimestamp, createId, bumpCatalogVersion, notifyOrderItemCancelled,
@@ -10,7 +12,7 @@ export const createWholeItemCancellation = ({
   const reasonCode = normalizeText(safeCancelContext?.reasonCode);
   const reasonLabel = normalizeText(safeCancelContext?.reasonLabel);
   const reasonNotes = normalizeText(safeCancelContext?.reasonNotes);
-  if (!reasonCode || !reasonLabel || reasonNotes.length < 3) {
+  if (!reasonCode || !reasonLabel || (session?.osRole !== 'super_admin' && reasonNotes.length < 3)) {
     const error = new Error('Informe o motivo e uma justificativa para cancelar o item.');
     error.statusCode = 400;
     throw error;
@@ -96,47 +98,7 @@ export const createWholeItemCancellation = ({
       error.statusCode = 409;
       throw error;
     }
-    const reversalId = `pdv_cancel_${movement.id}`;
-    cancellationBatch.push(
-      {
-        sql: `
-          INSERT OR IGNORE INTO estoque_movimentacoes
-            (id, empresa_id, produto_id, tipo_movimentacao, quantidade,
-             quantidade_anterior, quantidade_nova, custo_unitario_centavos, custo_total_centavos,
-             metodo_custeio, custo_fonte, motivo, responsavel_id,
-             created_at, order_id, order_item_id, origem, source_item_id, source_item_kind)
-          SELECT ?, empresa_id, id, 'entrada', ?, quantidade_atual, quantidade_atual + ?, ?, ?,
-                 'estorno_cmv_historico', 'estoque_movimentacoes', ?, ?, ?, ?, ?, 'pdv', ?, 'cancel_reversal'
-          FROM estoque_produtos
-          WHERE id = ? AND empresa_id = ?
-        `,
-        args: [
-          reversalId,
-          Number(movement.quantidade || 0),
-          Number(movement.quantidade || 0),
-          movement.custo_unitario_centavos == null ? null : Number(movement.custo_unitario_centavos),
-          movement.custo_total_centavos == null ? null : Number(movement.custo_total_centavos),
-          `Estorno automático por cancelamento do item ${itemId}: ${reasonLabel}`,
-          osUserId || movement.responsavel_id,
-          now,
-          orderId,
-          itemId,
-          String(movement.id),
-          movement.produto_id,
-          movement.empresa_id,
-        ],
-      },
-      {
-        sql: `
-          UPDATE estoque_produtos
-          SET quantidade_atual = quantidade_atual + ?,
-              status = CASE WHEN quantidade_atual + ? <= estoque_minimo THEN 'Crítico' ELSE 'Saudável' END,
-              updated_at = ?
-          WHERE id = ? AND empresa_id = ? AND changes() > 0
-        `,
-        args: [Number(movement.quantidade || 0), Number(movement.quantidade || 0), now, movement.produto_id, movement.empresa_id],
-      },
-    );
+    cancellationBatch.push(...stockReversalStatements(movement, { itemId, orderId, reasonLabel, osUserId, now }));
   }
   cancellationBatch.push({ sql: "DELETE FROM order_items WHERE id = ?", args: [itemId] });
   cancellationBatch.push({

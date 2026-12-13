@@ -5,7 +5,7 @@ import { ProductSchema, SellerSchema } from './lib/schemas';
 import { createId } from './lib/id';
 import { getOrderItemsTotal } from './lib/totals';
 import { postOSMessage } from './lib/osBridge';
-import { AdminApi, AppApi, CatalogApi, OperationalApi, OpsApi, hasApiSessionToken, setApiSessionToken, type CashState, type CustomerTabOrderContext } from './lib/api';
+import { AdminApi, AppApi, CatalogApi, OperationalApi, OpsApi, getSessionToken, hasApiSessionToken, setApiSessionToken, type CashState, type CustomerTabOrderContext } from './lib/api';
 import { operationalRequestError } from './lib/request-timeout';
 import { cancelOrderItemModifier } from './lib/order-item-modifier-cancellation';
 import { attachModifierGroupsToMenu, sortProductsByCatalogOrder } from './lib/catalog-menu';
@@ -24,6 +24,7 @@ const TABLET_TABLE_STORAGE_KEY = 'beco_tablet_table_id';
 const LEGACY_TABLET_TABLE_STORAGE_KEY = 'becoartes_tablet_table_id';
 const SELLER_SESSION_STORAGE_KEY = 'beco_seller_session';
 let syncIntervalId: number | undefined;
+let syncSessionToken = '';
 let syncInFlight: Promise<void> | null = null;
 const pendingBillClosures = new Map<string, Table>();
 let consecutiveSyncFailures = 0;
@@ -309,7 +310,6 @@ export const useStore = create<AppState>((set, get) => ({
   currentSeller: null,
 
   login: async (pin, sellerId) => {
-    // Login por PIN precisa ser troca de identidade, não continuidade da sessão anterior.
     clearSellerSession();
     set({ currentSeller: null });
 
@@ -334,11 +334,8 @@ export const useStore = create<AppState>((set, get) => ({
     set({ currentSeller: sessionSeller });
     const firstName = sessionSeller.nickname || String(sessionSeller.name || '').trim().split(' ')[0] || 'equipe';
     get().addNotification(`Bem-vindo, ${firstName}!`, 'info');
-    try {
-      await get().syncData();
-    } catch (error) {
-      console.warn('Login realizado, mas o refresh pós-login falhou:', error);
-    }
+    nextSyncAllowedAt = 0;
+    void get().syncData();
     return true;
   },
 
@@ -386,13 +383,11 @@ export const useStore = create<AppState>((set, get) => ({
 
   init: async () => {
     set({ initError: null });
-    // Só mostra o loader se for a PRIMEIRA vez absoluta que carrega algo
     if (get().categories.length === 0) {
       set({ isLoading: true });
     }
 
     try {
-      // Restaurar Sessão se existir
       const savedSession = localStorage.getItem(SELLER_SESSION_STORAGE_KEY);
       if (savedSession && hasApiSessionToken()) {
         set({ currentSeller: JSON.parse(savedSession) });
@@ -402,7 +397,12 @@ export const useStore = create<AppState>((set, get) => ({
         clearSellerSession();
         set({ currentSeller: null });
       }
-      const snapshot = await AppApi.init();
+      let initToken = getSessionToken();
+      let snapshot = await AppApi.init();
+      while (initToken !== getSessionToken()) {
+        initToken = getSessionToken();
+        snapshot = await AppApi.init();
+      }
       if (snapshot.accessRestricted) {
         clearSellerSession();
         set({ currentSeller: null });
@@ -742,7 +742,8 @@ export const useStore = create<AppState>((set, get) => ({
 
   syncData: async (options = {}) => {
     if (!options.includeCatalog && Date.now() < nextSyncAllowedAt) return;
-    if (syncInFlight) {
+    const token = getSessionToken();
+    if (syncInFlight && syncSessionToken === token) {
       if (options.includeCatalog) {
         return syncInFlight.then(() => get().syncData(options));
       }
@@ -762,6 +763,7 @@ export const useStore = create<AppState>((set, get) => ({
           Boolean(options.includeCatalog)
           || Date.now() - lastCatalogSyncAt > CATALOG_SYNC_INTERVAL_MS;
         let snapshot = await AppApi.sync(shouldRefreshCatalog);
+        if (token !== getSessionToken()) return;
         if (snapshot.accessRestricted) {
           clearSellerSession();
           set({ currentSeller: null });
@@ -769,6 +771,7 @@ export const useStore = create<AppState>((set, get) => ({
 
         if (!shouldRefreshCatalog && snapshot.catalogVersion && snapshot.catalogVersion !== lastCatalogVersion) {
           snapshot = await AppApi.sync(true);
+          if (token !== getSessionToken()) return;
           if (snapshot.accessRestricted) {
             clearSellerSession();
             set({ currentSeller: null });
@@ -857,6 +860,7 @@ export const useStore = create<AppState>((set, get) => ({
         consecutiveSyncFailures = 0;
         nextSyncAllowedAt = 0;
       } catch (error) {
+        if (token !== getSessionToken()) return;
         consecutiveSyncFailures += 1;
         const backoffMs = Math.min(60_000, 2_000 * (2 ** Math.min(consecutiveSyncFailures - 1, 5)));
         nextSyncAllowedAt = Date.now() + backoffMs;
@@ -871,6 +875,7 @@ export const useStore = create<AppState>((set, get) => ({
       }
     })();
 
+    syncSessionToken = token;
     syncInFlight = runSync;
     try {
       await runSync;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Users } from 'lucide-react';
 import { useStore } from '../../store';
@@ -13,14 +13,25 @@ export function PdvTerminalLogin() {
   const [authorizationMessage, setAuthorizationMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const loginPending = useRef(false);
+
   const handleLogin = async () => {
+    if (loginPending.current) return;
     if (pin.length !== 4) {
       setLoginError('Digite os 4 dígitos do seu PIN.');
       return;
     }
-    if (!await login(pin)) {
-      setLoginError('PIN incorreto ou computador ainda não autorizado.');
-      setPin('');
+    loginPending.current = true;
+    setIsSubmitting(true);
+    setLoginError('');
+    try {
+      if (!await login(pin)) {
+        setLoginError('Confira seu PIN e a autorização deste computador.');
+        setPin('');
+      }
+    } finally {
+      loginPending.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -80,15 +91,17 @@ export function PdvTerminalLogin() {
               className={`w-full glass py-8 px-6 rounded-3xl text-4xl text-center font-black tracking-[0.5em] outline-none border-2 transition-all ${message && !authorized ? 'border-rose-500 text-rose-500' : 'border-white/10 focus:border-primary'}`}
               placeholder="****"
               maxLength={4}
+              disabled={isSubmitting}
               autoFocus
             />
             {message && <p role="alert" className={`mt-4 text-center text-[10px] font-black uppercase ${authorized ? 'text-emerald-400' : 'text-rose-500'}`}>{message}</p>}
           </div>
           <button type="button" onClick={isAuthorizing ? handleAuthorization : handleLogin} disabled={isSubmitting} className="w-full btn-beco btn-beco-purple py-6 text-xl font-black rounded-2xl shadow-2xl shadow-primary/20 disabled:opacity-50">
-            {isAuthorizing ? (isSubmitting ? 'AUTORIZANDO...' : 'AUTORIZAR COMPUTADOR') : 'ENTRAR'}
+            {isAuthorizing ? (isSubmitting ? 'AUTORIZANDO...' : 'AUTORIZAR COMPUTADOR') : (isSubmitting ? 'ENTRANDO…' : 'ENTRAR')}
           </button>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={() => {
               setIsAuthorizing((current) => !current);
               setAdminPin('');

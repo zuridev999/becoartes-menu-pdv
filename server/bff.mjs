@@ -47,6 +47,7 @@ import { createQrComandaTransitionServices, createQrModeTransitionStatements } f
 import { createQrAnalyticsService } from './qr-analytics.mjs';
 import { createQrOrderAuditService } from './qr-order-audit.mjs';
 import { createPublicTableStateService, rethrowCustomerTabWriteError, sanitizePublicCustomerSnapshot } from './public-customer-snapshot.mjs';
+import { createCancelTable } from './tables/cancel-table.mjs';
 import { createClearTableService } from './tables/clear-table-service.mjs';
 import { releaseEmptyTable } from './tables/release-empty-table.mjs';
 import { summarizeInventoryAttention } from './inventory/attention-summary.mjs';
@@ -8520,6 +8521,7 @@ const handlers = createRouteHandlers({
   addSeller,
   cancelTablePayment,
   clearTable,
+  cancelTable: createCancelTable({ db, companyId: OS_EMPRESA_ID, ensureTableAccess, onCatalogChanged: () => { catalogCache = null; }, dispatchCancellationAlerts }),
   clearServiceRequest,
   closeBillWithInventorySync,
   closeCash,

@@ -66,7 +66,7 @@
     "test:qr-ux": "npm run test:pdv-no-ads && npm run test:adsense && node scripts/test-public-description-cleanup.mjs && node --experimental-strip-types scripts/test-catalog-scroll.mjs",
     "test:delivery-commerce": "node scripts/test-delivery-commerce.mjs && node scripts/test-delivery-http-flow.mjs",
     "preview:delivery": "node scripts/preview-delivery.mjs",
-    "test:empty-table-release": "node scripts/test-empty-table-release.mjs",
+    "test:empty-table-release": "node scripts/test-empty-table-release.mjs && node scripts/test-cancel-table.mjs",
     "test:table-discount": "node --experimental-strip-types scripts/test-checkout-payment-draft.ts && node scripts/test-discount-authority.mjs && node scripts/test-saved-discount-sandbox.mjs && node scripts/test-saved-discount-close.mjs && node scripts/test-payment-snapshot-guards.mjs && node scripts/test-qr-saved-discount-integration.mjs && node scripts/test-comanda-discount-gap.mjs && node scripts/test-qr-late-replacement.mjs"
   },
   "dependencies": {

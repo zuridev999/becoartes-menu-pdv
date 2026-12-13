@@ -72,7 +72,7 @@
         window.addEventListener('load', () => {
           let refreshing = false;
           navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (refreshing || isQrEntry) return;
+            if (refreshing || isQrEntry || isPdvEntry) return;
             refreshing = true;
             window.location.reload();
           });

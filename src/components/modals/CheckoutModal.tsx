@@ -1074,7 +1074,7 @@ export function CheckoutModal({ table, onClose, onlineConference = false }: { ta
             title="Cancelar pagamento?"
             description={`Remover ${paymentMethodLabels[paymentCancelDialog.payment.method]} de R$ ${paymentCancelDialog.payment.amount.toFixed(2)} desta mesa.`}
             confirmLabel="Cancelar pagamento"
-            confirmDisabled={!paymentCancelReasonCode || (paymentCancelReasonCode === 'outro' && !paymentCancelReasonNotes.trim())}
+            confirmDisabled={!paymentCancelReasonCode || (currentSeller?.osRole !== 'super_admin' && paymentCancelReasonCode === 'outro' && !paymentCancelReasonNotes.trim())}
             onClose={() => {
               setPaymentCancelDialog(null);
               setPaymentCancelReasonCode('');
@@ -1105,7 +1105,7 @@ export function CheckoutModal({ table, onClose, onlineConference = false }: { ta
                 <textarea
                   value={paymentCancelReasonNotes}
                   onChange={(event) => setPaymentCancelReasonNotes(event.target.value)}
-                  placeholder="Explique o motivo do cancelamento..."
+                  placeholder={currentSeller?.osRole === 'super_admin' ? 'Observação opcional' : 'Explique o motivo do cancelamento...'}
                   className="w-full min-h-24 glass rounded-2xl border-white/10 p-4 text-sm font-bold outline-none focus:border-rose-400/50"
                 />
               )}

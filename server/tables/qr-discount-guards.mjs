@@ -7,7 +7,7 @@ export function qrDiscountGuards({key,tableId,totals}) {
  guards.cleanup.push({sql:'DELETE FROM discount_close_guards WHERE id=?',args:[key+':session']});
  return guards;
 }
-export async function assertNoPendingQrDiscount(tx,tableId) {
+export async function assertNoPendingQrDiscount(tx,tableId,message='Existe pagamento online pendente. Confira sua resolução antes de alterar o desconto.') {
  const r=await tx.execute({sql:`SELECT id FROM qr_payment_intents WHERE table_id=? AND applied_at IS NULL AND (status IN ('creating','pending','unknown','review','review_required') OR (status='abandoned' AND expires_at>?)) LIMIT 1`,args:[String(tableId),new Date().toISOString()]});
- if(r.rows.length) throw Object.assign(new Error('Existe pagamento online pendente. Confira sua resolução antes de alterar o desconto.'),{statusCode:409});
+ if(r.rows.length) throw Object.assign(new Error(message),{statusCode:409});
 }

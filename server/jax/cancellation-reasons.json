@@ -50,5 +50,31 @@
       "code": "outro",
       "label": "Outro motivo"
     }
+  ],
+  "pdvAdditionalItem": [
+    {
+      "code": "item_duplicado",
+      "label": "Item duplicado"
+    },
+    {
+      "code": "mesa_errada",
+      "label": "Mesa errada"
+    },
+    {
+      "code": "troca_de_item",
+      "label": "Troca de item"
+    },
+    {
+      "code": "quantidade_errada",
+      "label": "Quantidade errada"
+    },
+    {
+      "code": "demora_no_atendimento",
+      "label": "Demora no atendimento"
+    },
+    {
+      "code": "teste_treinamento",
+      "label": "Teste ou treinamento"
+    }
   ]
 }
