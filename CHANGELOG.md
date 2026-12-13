@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.36.0 - 2026-12-13
+
+- O PDV aceita uma tentativa de login por vez e protege a sessão durante a sincronização e as atualizações do aplicativo.
+- O super admin pode cancelar a mesa inteira com estorno de estoque, selecionar novos motivos e confirmar sem digitar justificativa.
+
 ## 1.35.0
 
 - O PDV registra a origem de cardápio, pedidos, itens, contas fechadas e pagamentos parciais na mesma transação da operação.
