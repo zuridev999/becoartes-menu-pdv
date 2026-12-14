@@ -1759,7 +1759,7 @@ const loadKitchenOrders = async (view = 'pdv', materialize = false) => {
       JOIN tables t ON o.table_id = t.id
       LEFT JOIN customer_tabs ct ON ct.id = o.customer_tab_id
       WHERE o.status IN ('pending', 'preparing')
-      ORDER BY o.created_at ASC
+      ORDER BY o.created_at ASC, o.rowid ASC
     `),
     db.execute(`
       SELECT oi.*, m.name, m.category_id, c.name as category_name
@@ -1948,7 +1948,7 @@ const getServiceRequests = async () => {
         )
       ORDER BY
         CASE sr.status WHEN 'pending' THEN 0 WHEN 'viewed' THEN 1 ELSE 2 END,
-        sr.created_at DESC
+        sr.created_at DESC, sr.rowid DESC
       LIMIT ?
     `,
     args: [SERVICE_REQUEST_LIMIT],
@@ -6587,20 +6587,15 @@ const createServiceRequest = async ({
   };
 };
 
-const resolveServiceRequest = async ({ requestId, tableId, type, message }) => {
-  const newStatus = 'resolved';
-  if (type === 'new_order') {
-    await db.execute({
-      sql: "UPDATE service_requests SET status = ? WHERE (id = ? OR (table_id = ? AND type = 'new_order' AND message = ? AND status = 'pending'))",
-      args: [newStatus, requestId, tableId, message],
-    });
-  } else {
-    await db.execute({
-      sql: "UPDATE service_requests SET status = ? WHERE id = ?",
-      args: [newStatus, requestId],
-    });
-  }
-  return { status: newStatus };
+const resolveServiceRequest = async ({ requestId }) => {
+  // Two separate orders at one table can have exactly the same description.
+  const id = requireString(requestId, 'requestId');
+  const result = await db.execute({
+    sql: "UPDATE service_requests SET status = 'resolved' WHERE id = ? AND status IN ('pending', 'viewed', 'resolved')",
+    args: [id],
+  });
+  if (!Number(result.rowsAffected)) throw new Error('Solicitação não encontrada. Atualize a fila.');
+  return { status: 'resolved' };
 };
 
 const clearServiceRequest = async ({ requestId }) => {

@@ -1,3 +1,4 @@
+import { submissionId, remainingCart } from './lib/order-submission';
 import { create } from 'zustand';
 import { cancelledItemState } from './lib/cancelled-item-state';
 import { pdvPathname, zordonRuntime } from './lib/zordon-runtime';
@@ -36,32 +37,6 @@ const RECENT_PUBLIC_ORDER_PROTECTION_MS = 120_000;
 const sendingOrderKeys = new Map<string, Promise<void>>();
 const modifierGroupSaveTimers = new Map<string, number>();
 const MODIFIER_GROUP_SAVE_DEBOUNCE_MS = 550;
-
-const hashSubmissionKey = (value: string) => {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-};
-
-const getCartSubmissionKey = (origin: string, tableId: string, cart: OrderItem[]) => {
-  const payload = cart.map((item) => ({
-    id: item.id,
-    productId: item.productId,
-    quantity: item.quantity,
-    price: item.price,
-    notes: item.notes || '',
-    selectedModifiers: (item.selectedModifiers || []).map((modifier) => ({
-      id: modifier.id,
-      linkedProductId: modifier.linkedProductId || '',
-      name: modifier.name,
-      price: modifier.price,
-    })),
-  }));
-  return `${origin}:${tableId}:${JSON.stringify(payload)}`;
-};
 
 const toSessionSeller = (seller: Seller): Seller => ({ ...seller, pin: '' });
 
@@ -130,7 +105,7 @@ export interface AppState {
   reorderProducts: (categoryId: string, products: Product[]) => Promise<void>;
 
   currentSeller: Seller | null;
-  login: (pin: string, sellerId?: string) => Promise<boolean>;
+  login: (pin: string, sellerId?: string, onFailure?: (message: string) => void) => Promise<boolean>;
   logout: () => void;
 
   // Vendedores
@@ -309,7 +284,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   currentSeller: null,
 
-  login: async (pin, sellerId) => {
+  login: async (pin, sellerId, onFailure) => {
     clearSellerSession();
     set({ currentSeller: null });
 
@@ -318,14 +293,20 @@ export const useStore = create<AppState>((set, get) => ({
       result = await AppApi.login(pin, sellerId);
     } catch (error) {
       console.warn('Login bloqueado ou recusado:', error);
-      get().addNotification(error instanceof Error ? error.message : 'Login não autorizado.', 'error');
+      if (onFailure) {
+        const status = (error as { status?: number })?.status;
+        onFailure(status === 429 ? 'Muitas tentativas. Aguarde 1 minuto antes de entrar novamente.'
+          : !status ? 'Sem resposta do servidor. Confira a conexão e tente de novo.'
+          : 'Confira seu PIN e a autorização deste computador.');
+      } else get().addNotification(error instanceof Error ? error.message : 'Login não autorizado.', 'error');
       return false;
     }
 
     if (!result.seller) {
-      if (result.accessRestricted) {
-        get().addNotification('Este PIN só funciona na rede autorizada do Becoartes.', 'error');
-      }
+      const message = result.accessRestricted ? 'Este PIN só funciona na rede autorizada do Becoartes.'
+        : 'Confira seu PIN e a autorização deste computador.';
+      if (onFailure) onFailure(message);
+      else if (result.accessRestricted) get().addNotification(message, 'error');
       return false;
     }
 
@@ -333,7 +314,7 @@ export const useStore = create<AppState>((set, get) => ({
     const sessionSeller = persistSellerSession(result.seller as Seller);
     set({ currentSeller: sessionSeller });
     const firstName = sessionSeller.nickname || String(sessionSeller.name || '').trim().split(' ')[0] || 'equipe';
-    get().addNotification(`Bem-vindo, ${firstName}!`, 'info');
+    if (get().activeView !== 'pdv') get().addNotification(`Bem-vindo, ${firstName}!`, 'info');
     nextSyncAllowedAt = 0;
     void get().syncData();
     return true;
@@ -926,7 +907,7 @@ export const useStore = create<AppState>((set, get) => ({
       } : t)
     }));
 
-    addNotification(`${quantity}x ${product.name} adicionado ao carrinho!`);
+    if (get().activeView !== 'pdv') addNotification(`${quantity}x ${product.name} adicionado ao carrinho!`);
   },
 
   removeFromCart: (itemId) => {
@@ -1043,7 +1024,7 @@ export const useStore = create<AppState>((set, get) => ({
     const newStatus = 'resolved';
 
     try {
-      await OpsApi.resolveServiceRequest({
+      const reply = await OpsApi.resolveServiceRequest({
         requestId,
         tableId: request.tableId,
         type: request.type,
@@ -1051,14 +1032,9 @@ export const useStore = create<AppState>((set, get) => ({
         currentStatus: request.status
       });
 
+      if (reply.status !== newStatus) throw new Error('Atendimento sem confirmação.');
       set((state) => ({
-        serviceRequests: state.serviceRequests.map(r =>
-          request.type === 'new_order'
-            ? (r.id === requestId || (r.tableId === request.tableId && r.type === 'new_order' && r.message === request.message && r.status === 'pending'))
-            ? { ...r, status: newStatus }
-            : r
-            : r.id === requestId ? { ...r, status: newStatus } : r
-        )
+        serviceRequests: state.serviceRequests.map(r => r.id === requestId ? { ...r, status: newStatus } : r)
       }));
     } catch (error) {
       console.error("Erro ao atualizar solicitação:", error);
@@ -1113,20 +1089,20 @@ export const useStore = create<AppState>((set, get) => ({
     const table = get().tables.find(t => t.id === tableId);
     if (!table || table.cart.length === 0) return;
 
-    const cartSubmissionKey = getCartSubmissionKey(origin, tableId, table.cart);
-    const clientRequestId = `order_${hashSubmissionKey(cartSubmissionKey)}`;
+    const clientRequestId = submissionId(origin, tableId, table.cart);
     const sendKey = clientRequestId;
     const inFlight = sendingOrderKeys.get(sendKey);
     if (inFlight) return inFlight;
 
     const sendPromise = (async () => {
       const orderId = clientRequestId;
+      const submittedAt = new Date(Date.now() + get().serverTimeOffset);
       const total = getOrderItemsTotal(table.cart);
       const persistedItems: OrderItem[] = table.cart.map(item => ({
         ...item,
         id: createId(),
         orderId,
-        orderedAt: new Date()
+        orderedAt: submittedAt
       }));
 
       const sendResult = await OperationalApi.sendToKitchen({
@@ -1141,6 +1117,17 @@ export const useStore = create<AppState>((set, get) => ({
         dispatchTargets: origin === 'pdv' ? dispatchTargets : undefined,
       });
 
+      if (sendResult.duplicate) {
+        if (sendResult.request.orderId !== orderId || sendResult.request.tableId !== tableId) {
+          throw new Error('O pedido retornado não confere. Confira a mesa.');
+        }
+        // A retry has fresh local line IDs. Use only the server's persisted rows.
+        set(state => ({ tables: state.tables.map(t => t.id === tableId
+          ? { ...t, cart: remainingCart(t.cart, table.cart) } : t) }));
+        await get().syncData({ includeCatalog: false });
+        get().addNotification('Pedido já registrado. Confira a mesa.', 'info', tableId);
+        return;
+      }
       const location = getCustomerTabLocationContext(table.number, customerTabContext);
 
       const newKitchenOrder: KitchenOrder = {
@@ -1151,7 +1138,7 @@ export const useStore = create<AppState>((set, get) => ({
         items: persistedItems,
         status: 'pending',
         origin,
-        createdAt: new Date()
+        createdAt: submittedAt
       };
 
       // Criar uma solicitação de serviço imediata para o PDV (para drinks/bebidas)
@@ -1168,20 +1155,22 @@ export const useStore = create<AppState>((set, get) => ({
         message: itemsList,
         items: persistedItems,
         status: 'pending',
-        createdAt: new Date()
+        createdAt: submittedAt
       };
 
       set((state) => ({
-        kitchenOrders: origin === 'pdv' && (dispatchTargets?.kitchen === false || dispatchTargets?.bar === false)
+        kitchenOrders: state.kitchenOrders.some(order => order.id === orderId)
+          || state.tables.some(t => t.id === tableId && t.orders.some(item => item.orderId === orderId))
+          || (origin === 'pdv' && (dispatchTargets?.kitchen === false || dispatchTargets?.bar === false))
           ? state.kitchenOrders
           : [...state.kitchenOrders, newKitchenOrder],
-        serviceRequests: sendResult.request.status === 'pending'
+        serviceRequests: sendResult.request.status === 'pending' && !state.serviceRequests.some(r => r.id === requestId)
           ? [newRequest, ...state.serviceRequests]
           : state.serviceRequests,
         tables: state.tables.map(t => t.id === tableId ? {
           ...t,
-          orders: [...t.orders, ...persistedItems],
-          cart: [],
+          orders: t.orders.some(item => item.orderId === orderId) ? t.orders : [...t.orders, ...persistedItems],
+          cart: remainingCart(t.cart, table.cart),
           status: 'ordering',
           lastActivity: new Date(),
           currentSellerId: sellerId || t.currentSellerId
@@ -1235,6 +1224,11 @@ export const useStore = create<AppState>((set, get) => ({
         if (origin === 'qr') throw error; else return;
       }
 
+      if (origin === 'pdv' && (isNetworkError(error) || /failed to fetch|load failed|aborted|timed out/i.test(getErrorMessage(error)))) {
+        get().addNotification("Envio sem confirmação. Confira a mesa. Se precisar, reenvie o mesmo pedido sem editar.", "error", tableId);
+        void get().syncData({ includeCatalog: false });
+        throw error;
+      }
       if (isNetworkError(error)) {
         get().addNotification("Banco demorou para responder. Atualize a mesa e tente novamente.", "error", tableId);
         if (origin === 'qr') throw error; else return;

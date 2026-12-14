@@ -25,8 +25,7 @@ export function PdvTerminalLogin() {
     setIsSubmitting(true);
     setLoginError('');
     try {
-      if (!await login(pin)) {
-        setLoginError('Confira seu PIN e a autorização deste computador.');
+      if (!await login(pin, undefined, setLoginError)) {
         setPin('');
       }
     } finally {
@@ -60,12 +59,12 @@ export function PdvTerminalLogin() {
   const message = isAuthorizing ? authorizationMessage : loginError;
   const authorized = authorizationMessage.startsWith('Computador autorizado');
   return (
-    <div className="min-h-screen bg-transparent flex items-center justify-center font-['Outfit'] p-4 sm:p-8">
+    <div className="pdv-terminal min-h-screen bg-transparent flex items-center justify-center font-['Outfit'] p-4 sm:p-8">
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="glass-card w-full max-w-md p-6 sm:p-12 border-white/10 shadow-2xl flex flex-col items-center">
         <div className="w-20 h-20 bg-primary/10 rounded-[2rem] flex items-center justify-center text-primary mb-8"><Users size={40} /></div>
-        <h2 className="text-3xl font-black italic tracking-tighter mb-2">IDENTIFICAÇÃO <span className="text-primary">PDV</span></h2>
+        <h2 className="text-3xl font-black italic tracking-tighter mb-2">Entrar no <span className="text-primary">PDV</span></h2>
         <p className="text-zinc-500 text-[10px] font-black uppercase tracking-widest mb-12 text-center leading-relaxed">
-          {isAuthorizing ? 'Use o PIN do superadministrador uma única vez neste computador' : 'Insira seu PIN de acesso para entrar no terminal operacional'}
+          {isAuthorizing ? 'Use o PIN do superadministrador uma única vez neste computador' : 'Digite seu PIN de acesso de 4 dígitos.'}
         </p>
         <div className="w-full space-y-6">
           <div className="relative">
@@ -97,7 +96,7 @@ export function PdvTerminalLogin() {
             {message && <p role="alert" className={`mt-4 text-center text-[10px] font-black uppercase ${authorized ? 'text-emerald-400' : 'text-rose-500'}`}>{message}</p>}
           </div>
           <button type="button" onClick={isAuthorizing ? handleAuthorization : handleLogin} disabled={isSubmitting} className="w-full btn-beco btn-beco-purple py-6 text-xl font-black rounded-2xl shadow-2xl shadow-primary/20 disabled:opacity-50">
-            {isAuthorizing ? (isSubmitting ? 'AUTORIZANDO...' : 'AUTORIZAR COMPUTADOR') : (isSubmitting ? 'ENTRANDO…' : 'ENTRAR')}
+            {isAuthorizing ? (isSubmitting ? 'Autorizando…' : 'Autorizar computador') : (isSubmitting ? 'Entrando…' : 'Entrar')}
           </button>
           <button
             type="button"

@@ -64,6 +64,7 @@ type CloseBillResult = {
 };
 
 type SendToKitchenResult = {
+  duplicate?: boolean;
   request: Omit<ServiceRequest, 'createdAt' | 'tableNumber' | 'status'> & {
     createdAt: string;
     tableNumber?: number;
@@ -541,7 +542,7 @@ export const OperationalApi = {
         : input.customerTabContext
           ? sourceToken
           : getPublicTableAccessToken(input.tableId, input.origin),
-    });
+    }, input.origin === 'pdv' ? { signal: createRequestTimeoutSignal() } : {});
   },
 
   updateOrderStatus(
@@ -1363,7 +1364,7 @@ export const OpsApi = {
     message: string;
     currentStatus: string;
   }) {
-    return postJson<{ status: 'pending' | 'resolved' }>('/api/service-requests/resolve', input);
+    return postJson<{ status: 'pending' | 'resolved' }>('/api/service-requests/resolve', input, { signal: createRequestTimeoutSignal() });
   },
 
   clearServiceRequest(requestId: string) {

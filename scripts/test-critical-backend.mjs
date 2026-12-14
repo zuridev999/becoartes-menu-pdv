@@ -654,6 +654,18 @@ try {
   assert.equal(order.data.request.items[0].notes, 'Pouco açúcar');
   assert.equal(order.data.inventorySyncError, null, `inventory sync failed: ${order.data.inventorySyncError}`);
   assert.equal(order.data.inventorySync?.movementCount, 1, `inventory sync result: ${JSON.stringify(order.data.inventorySync)}`);
+  const orderReplay = await post('/api/orders/send-to-kitchen', {
+    orderId: 'order_partial', clientRequestId: 'order_partial', tableId: '1', total: 100, origin: 'pdv',
+    sellerId: admin.seller.id, items: [{ ...detailedOrderItem, id: 'item_partial_retry' }],
+  }, admin.sessionToken);
+  assert.equal(orderReplay.data.duplicate, true);
+  assert.equal(orderReplay.data.request.id, order.data.request.id);
+  assert.equal(orderReplay.data.inventorySync, null);
+  for (const query of [
+    "SELECT COUNT(*) AS count FROM order_items WHERE order_id = 'order_partial'",
+    "SELECT COUNT(*) AS count FROM service_requests WHERE id = 'new_order_order_partial'",
+    "SELECT COUNT(*) AS count FROM estoque_movimentacoes WHERE order_item_id IN ('item_partial', 'item_partial_retry')",
+  ]) assert.equal(Number((await getScalar(query)).count), 1, query);
   const caipirinhaMovements = await getScalar("SELECT COUNT(*) AS count FROM estoque_movimentacoes WHERE order_item_id = 'item_partial' AND source_item_kind = 'recipe' AND source_item_id = 'ingredient_caipirinha_test'");
   assert.equal(Number(caipirinhaMovements.count), 1, 'um adicional chamado Limão não pode aplicar novamente a ficha da Caipirinha Limão');
 
@@ -670,6 +682,18 @@ try {
   assert.ok(activeTableItem, 'the active table must expose the persisted order item');
   assert.ok(activeTableItem.orderedAt, 'the active item must expose the server order timestamp for the PDV');
   assert.equal(Number.isNaN(Date.parse(activeTableItem.orderedAt)), false, 'the PDV order timestamp must be ISO-compatible');
+
+  await testDb.execute(`
+    INSERT INTO service_requests (id, table_id, type, status, message)
+    SELECT 'new_order_same_text', table_id, type, 'pending', message FROM service_requests WHERE id = 'new_order_order_partial'
+  `);
+  const ack = await post('/api/service-requests/resolve', {
+    requestId: 'new_order_same_text', tableId: '1', type: 'new_order', message: orderRequest.message, currentStatus: 'pending',
+  }, admin.sessionToken);
+  assert.equal(ack.data.status, 'resolved');
+  const stillPending = await getScalar("SELECT status FROM service_requests WHERE id = 'new_order_order_partial'");
+  assert.equal(stillPending.status, 'pending', 'confirmar uma solicitação não pode encerrar outro pedido igual');
+  await post('/api/service-requests/clear', { requestId: 'new_order_same_text' }, admin.sessionToken);
 
   const deliveredCompletion = await post('/api/orders/status', {
     orderId: 'order_partial:kitchen',

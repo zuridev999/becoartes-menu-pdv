@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { remainingCart, submissionId } from '../src/lib/order-submission.ts';
 import { counterAmounts } from '../src/lib/counter-money.ts';
 import { canOmitCancellationNotes } from '../server/auth/cancellation-notes.mjs';
 
@@ -18,3 +19,12 @@ for(const actor of [null,{permission:'admin',name:'Administrador'},{id:'admin-bo
   assert.equal(canOmitCancellationNotes(actor),false);
 }
 console.log('OK: valores em centavos, pagamento dividido, adicionais e perfis de cancelamento');
+
+const draft = [{ ...jambu, id:'line-1', productId:'jambu' }];
+const next = { ...draft[0], id:'line-2' };
+const id = submissionId('pdv','1',draft);
+assert.equal(submissionId('pdv','1',structuredClone(draft)), id);
+assert.notEqual(submissionId('pdv','1',[next]),id);
+assert.notEqual(submissionId('pdv','1',[{...draft[0],quantity:2}]),id);
+assert.deepEqual(remainingCart([...draft,next],draft),[next]);
+console.log('OK: reenvio estável, pedidos intencionais distintos e conservação das novas linhas');
