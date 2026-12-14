@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AppSettings, PublicLanguageCode, PublicLanguageConfig } from '../types';
+import { orderConfirmationCopy } from './public-order-copy';
 import { qrPaymentCopy } from './public-payment-copy';
 import { extraPublicCopy } from './public-copy-extra';
 import { additionalCatalogCopy, normalizeCatalogText } from './public-catalog-copy';
@@ -27,7 +28,7 @@ const copy: Record<PublicLanguageCode, Record<string, string>> = {
   },
 };
 
-for (const locale of PUBLIC_LANGUAGE_CODES) copy[locale] = { ...copy[locale], ...extraPublicCopy[locale], ...qrPaymentCopy[locale] };
+for (const locale of PUBLIC_LANGUAGE_CODES) copy[locale] = { ...copy[locale], ...extraPublicCopy[locale], ...qrPaymentCopy[locale], ...orderConfirmationCopy[locale] };
 
 const catalogCopy: Partial<Record<PublicLanguageCode, Record<string, string>>> = {
   'en-US': {
@@ -106,11 +107,12 @@ const PublicI18nContext = createContext<I18nState | null>(null);
 
 export function PublicI18nProvider({ settings, children }: { settings: AppSettings; children: ReactNode }) {
   const languages = useMemo(() => getPublicLanguages(settings), [settings]);
+  const fallbackLocale = languages.find(language => language.enabled)?.code ?? 'pt-BR';
   const [locale, setLocaleState] = useState<PublicLanguageCode>(() => {
     try {
       const stored = window.localStorage.getItem(STORAGE_KEY);
-      return languages.some((language) => language.code === stored && language.enabled) ? stored! : 'pt-BR';
-    } catch { return 'pt-BR'; }
+      return languages.some((language) => language.code === stored && language.enabled) ? stored! : fallbackLocale;
+    } catch { return fallbackLocale; }
   });
 
   useEffect(() => {
@@ -119,8 +121,8 @@ export function PublicI18nProvider({ settings, children }: { settings: AppSettin
 
   useEffect(() => {
     if (languages.some((language) => language.code === locale && language.enabled)) return;
-    setLocaleState('pt-BR');
-  }, [languages, locale]);
+    setLocaleState(fallbackLocale);
+  }, [languages, locale, fallbackLocale]);
 
   const setLocale = useCallback((nextLocale: PublicLanguageCode) => {
     if (!languages.some((language) => language.code === nextLocale && language.enabled)) return;

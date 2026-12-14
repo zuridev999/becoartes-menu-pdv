@@ -4,18 +4,10 @@ import { OperationalApi, type NameOffer } from '../../lib/api';
 import { usePublicI18n } from '../../lib/public-i18n';
 import './order-sent.css';
 
-const messages: Record<string, string[]> = {
-  'pt-BR': ['Pedido enviado!', 'Como você se chama?', 'Seu nome ajuda a equipe a identificar a mesa.', 'Seu primeiro nome', 'Salvar nome', 'Salvando…', 'Seu pedido já foi enviado. Não foi possível salvar o nome.', 'Ver minha conta'],
-  'en-US': ['Order sent!', 'What’s your name?', 'Your name helps our team identify your table.', 'First name', 'Save name', 'Saving…', 'Your order was sent. We couldn’t save your name.', 'View my bill'],
-  'es-ES': ['¡Pedido enviado!', '¿Cómo te llamas?', 'Tu nombre ayuda al equipo a identificar tu mesa.', 'Tu nombre', 'Guardar nombre', 'Guardando…', 'Tu pedido ya se envió. No pudimos guardar tu nombre.', 'Ver mi cuenta'],
-  'fr-FR': ['Commande envoyée !', 'Comment vous appelez-vous ?', 'Votre prénom nous aide à identifier votre table.', 'Votre prénom', 'Enregistrer', 'Enregistrement…', 'Votre commande a été envoyée. Impossible d’enregistrer votre prénom.', 'Voir mon addition'],
-};
-
 export function OrderSent({ tableId, number, origin, offer, finish, dismiss }: {
   tableId: string; number: number; origin: 'qr' | 'tablet'; offer?: NameOffer; finish: () => void; dismiss: () => void;
 }) {
-  const { locale, t } = usePublicI18n();
-  const [sent, question, help, placeholder, save, saving, failure, view] = messages[locale] || messages['pt-BR'];
+  const { t } = usePublicI18n();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -42,19 +34,19 @@ export function OrderSent({ tableId, number, origin, offer, finish, dismiss }: {
   return <section className="order-sent">
     <button type="button" className="sent-close" aria-label={t('close')} onClick={dismiss}><X size={21}/></button>
     <div className="sent-badge"><Check size={32} strokeWidth={2.7}/></div>
-    <h2 tabIndex={-1} ref={title}>{offer ? sent : t('orderWasSent')}</h2>
+    <h2 tabIndex={-1} ref={title}>{offer ? t('orderConfirmed') : t('orderWasSent')}</h2>
     <p className="sent-table">{t('table')} {number}</p>
     {offer ? <form onSubmit={submit}>
-      <label htmlFor="guest-first-name">{question}</label>
-      <p id="guest-help">{help}</p>
+      <label htmlFor="guest-first-name">{t('guestQuestion')}</label>
+      <p id="guest-help">{t('guestHint')}</p>
       <div className="sent-field">
         <UserRound size={19}/>
         <input id="guest-first-name" autoComplete="given-name" autoCapitalize="words" enterKeyHint="done"
-          placeholder={placeholder} aria-describedby="guest-help" maxLength={60} disabled={busy}
+          placeholder={t('guestPlaceholder')} aria-describedby="guest-help" maxLength={60} disabled={busy}
           value={name} onChange={e => {setName(e.target.value); setFailed(false);}} />
       </div>
-      {failed && <p role="alert">{failure}</p>}
-      <button className="sent-save" disabled={busy || !name.trim()}>{busy ? saving : save} <ArrowRight size={18}/></button>
-    </form> : <button type="button" className="sent-view" onClick={finish}>{view}</button>}
+      {failed && <p role="alert">{t('guestFailure')}</p>}
+      <button className="sent-save" disabled={busy || !name.trim()}>{busy ? t('guestSaving') : t('guestSave')} <ArrowRight size={18}/></button>
+    </form> : <button type="button" className="sent-view" onClick={finish}>{t('guestViewBill')}</button>}
   </section>;
 }

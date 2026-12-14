@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import { readFileSync, readdirSync } from 'node:fs';
 import { build } from 'esbuild';
 
 const { outputFiles } = await build({ entryPoints: ['src/lib/public-i18n.tsx'], bundle: true, platform: 'node', format: 'esm', write: false });
-const { getDefaultPublicCopy, getCatalogBaseTranslation, getPublicLanguages } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+const { PUBLIC_LANGUAGE_CODES, getDefaultPublicCopy, getCatalogBaseTranslation, getPublicLanguages } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 const pt = getDefaultPublicCopy('pt-BR');
 const { corrections } = await import('./catalog/clean-public-descriptions.mjs');
 for (const locale of ['pt-BR', 'en-US', 'es-ES', 'fr-FR']) {
@@ -18,9 +19,41 @@ for (const locale of ['pt-BR', 'en-US', 'es-ES', 'fr-FR']) {
   }
 }
 const placeholders = (text) => [...text.matchAll(/{{(\w+)}}/g)].map((match) => match[1]).sort();
-for (const locale of ['en-US', 'es-ES', 'fr-FR']) {
+const keys = new Set(PUBLIC_LANGUAGE_CODES.flatMap(code => Object.keys(getDefaultPublicCopy(code))));
+const properNames = new Set(['Becoartes', 'WhatsApp', 'Pix', 'Becoartes Ltda • CNPJ 35.118.706.0001-37']);
+const errors = [];
+for (const dir of ['src/views/qr', 'src/components/common', 'src/components/shared', 'src/components/modals']) {
+  for (const file of readdirSync(dir).filter(name => name.endsWith('.tsx'))) {
+    const path = dir + '/' + file;
+    const source = readFileSync(path, 'utf8');
+    if (!dir.endsWith('/qr') && !source.includes('usePublicI18n')) continue;
+    const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+    function visit(node) {
+      if (ts.isCallExpression(node) && node.expression.getText(tree) === 't') {
+        function collect(value) {
+          if (ts.isStringLiteralLike(value)) keys.add(value.text);
+          if (ts.isConditionalExpression(value)) { collect(value.whenTrue); collect(value.whenFalse); }
+        }
+        if (node.arguments[0]) collect(node.arguments[0]);
+      }
+      let literal = '';
+      if (ts.isJsxText(node)) literal = node.text;
+      if (ts.isJsxAttribute(node) && ['placeholder', 'aria-label', 'title', 'alt'].includes(node.name.getText(tree))
+          && node.initializer && ts.isStringLiteral(node.initializer)) literal = node.initializer.text;
+      if (file === 'Loaders.tsx' && literal === 'Slideshow') return; // Internal slideshow, outside QR.
+      if (/\p{L}{2}/u.test(literal) && !properNames.has(literal.trim())) errors.push(path + ' texto fixo ' + literal.trim().slice(0,60));
+      ts.forEachChild(node, visit);
+    }
+    visit(tree);
+  }
+}
+
+assert.equal(errors.length, 0, errors.join('\n'));
+for (const locale of PUBLIC_LANGUAGE_CODES) {
   const copy = getDefaultPublicCopy(locale);
-  for (const [key, source] of Object.entries(pt)) {
+  for (const key of keys) {
+    const source = pt[key];
+    assert.ok(source?.trim(), "pt-BR missing " + key);
     assert.ok(copy[key]?.trim(), `${locale}: missing ${key}`);
     assert.deepEqual(placeholders(copy[key]), placeholders(source), `${locale}: interpolation ${key}`);
   }
@@ -63,7 +96,7 @@ if (snapshotPath) {
   const sources = [...categories, ...products, ...groups, ...groups.flatMap((g) => g.modifiers.filter((m) => m.status === 'active'))];
   for (const item of sources) for (const field of ['name', 'description']) {
     if (!item[field]?.trim()) continue;
-    for (const locale of ['en-US', 'es-ES', 'fr-FR']) {
+    for (const locale of PUBLIC_LANGUAGE_CODES) {
       assert.ok(getCatalogBaseTranslation(locale, item[field]), `${locale}: untranslated ${field}: ${item[field]}`);
       checked++;
     }
