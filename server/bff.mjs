@@ -9,6 +9,7 @@ import { paymentSnapshotGuards } from './tables/payment-snapshot-guards.mjs';
 import { createDeliveryCommerce, deliveryCommerceSchema } from './delivery/commerce.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { counterIdentity, counterReceipt } from './counter-receipt.mjs';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createSavedDiscountService, formatSavedDiscount } from './tables/saved-discount.mjs';
 import { createOriginWriter } from './origins/writer.mjs';
@@ -182,10 +183,11 @@ const originWriter = createOriginWriter(databaseClient, {
 const db = originWriter.db;
 
 // An explicit upsert preserves the bill identity across retries on SQLite connections with recursive triggers enabled.
-const upsertClosedBill = `INSERT INTO closed_bills (
+const insertClosedBill = `INSERT INTO closed_bills (
   id,table_id,table_number,seller_id,seller_name,subtotal,service_fee,discount,discount_reason,
   coupon_code,coupon_amount,coupon_benefit,total,payments,closed_at
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
+const upsertClosedBill = `${insertClosedBill} ON CONFLICT(id) DO UPDATE SET
   table_id=excluded.table_id,table_number=excluded.table_number,seller_id=excluded.seller_id,seller_name=excluded.seller_name,
   subtotal=excluded.subtotal,service_fee=excluded.service_fee,discount=excluded.discount,discount_reason=excluded.discount_reason,
   coupon_code=excluded.coupon_code,coupon_amount=excluded.coupon_amount,coupon_benefit=excluded.coupon_benefit,
@@ -8031,13 +8033,6 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
   const safeItems = Array.isArray(data.items) ? data.items : [];
   if (safeItems.length === 0) throw new Error('Venda balcão sem itens.');
 
-  await validateOrderItemsAvailability({
-    items: safeItems,
-    session,
-    settings,
-    isPublicOrigin: false,
-  });
-
   const subtotalCents = moneyToCents(data.subtotal || 0, 'subtotal');
   const totalCents = moneyToCents(data.total || 0, 'total');
   const payments = Array.isArray(data.payments) ? data.payments : [];
@@ -8083,54 +8078,27 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
     throw new Error('Troco só pode existir quando houver pagamento em dinheiro.');
   }
 
-  const orderId = String(data.orderId || `counter_${createId()}`);
+  const sellerId = session.id;
+  const identity = counterIdentity(data, sellerId);
+  const { orderId, integrationId } = identity;
+  const existing = await counterReceipt(db, identity);
+  if (existing) return existing;
+
+  await validateOrderItemsAvailability({
+    items: safeItems,
+    session,
+    settings,
+    isPublicOrigin: false,
+  });
+
   const tableId = `counter:${orderId}`;
   const tableNumber = 0;
-  const integrationId = `pdv_counter_${orderId}`;
-  const sellerId = session?.id || 'counter-sale';
   const sellerName = session?.name || 'Venda Balcão';
   const persistedItems = safeItems.map((item) => ({
     ...item,
     id: item.id || createId(),
     orderId,
   }));
-
-  const duplicateProbe = {
-    tableId,
-    tableNumber,
-    sellerId,
-    sellerName,
-    subtotal: centsToMoney(subtotalCents),
-    serviceFee: 0,
-    discount: 0,
-    couponAmount: 0,
-    total: centsToMoney(totalCents),
-    payments: normalizedPayments,
-  };
-  const recentDuplicate = await findRecentDuplicateClosedBill(duplicateProbe, 30);
-  if (recentDuplicate) {
-    return {
-      skipped: true,
-      integrationId: String(recentDuplicate.id),
-      closedBill: null,
-      inventorySync: null,
-    };
-  }
-
-  const claimed = await claimIntegrationEvent(integrationId, 'pdv_counter_sale', tableId, {
-    itemCount: persistedItems.length,
-    total: centsToMoney(totalCents),
-    sellerId,
-    sellerName,
-  });
-  if (!claimed) {
-    return {
-      skipped: true,
-      integrationId,
-      closedBill: null,
-      inventorySync: null,
-    };
-  }
 
   try {
     const closedAt = new Date();
@@ -8152,10 +8120,24 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
       closedAt: closedAt.toISOString(),
     };
 
-    await db.batch([
+    let inventorySync = { movementCount: 0, unmatched: [], insufficient: [], critical: [], catalogVersion: null };
+    let inventorySyncError = null;
+    const pendingInventoryPayload = inventoryEventPayload({
+      tableNumber: 'BALCAO',
+      orderIds: [orderId],
+      reason: `Venda Balcão | Fechamento ${integrationId}`,
+      closedBillId: integrationId,
+    });
+
+    // A unique claim and all financial records commit together, without a timeout lease.
+    const batch = [
+      {
+        sql: "INSERT INTO integration_events (id,type,status,table_id,payload,created_at,updated_at) VALUES (?, 'pdv_counter_sale', 'pending_inventory', ?, ?, ?, ?)",
+        args: [integrationId, tableId, JSON.stringify(pendingInventoryPayload), closedAt.getTime(), closedAt.getTime()],
+      },
       {
         sql: "INSERT INTO orders (id, table_id, total, status, origin, created_by_id) VALUES (?, ?, ?, ?, ?, ?)",
-        args: [orderId, tableId, centsToMoney(totalCents), 'closed', 'counter', sellerId],
+        args: [orderId, null, centsToMoney(totalCents), 'closed', 'counter', sellerId],
       },
       ...persistedItems.map((item) => ({
         sql: "INSERT INTO order_items (id, order_id, product_id, quantity, price_at_time, selected_modifiers, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -8169,20 +8151,8 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
           item.notes || '',
         ],
       })),
-    ], 'write');
-
-    let inventorySync = { movementCount: 0, unmatched: [], insufficient: [], critical: [], catalogVersion: null };
-    let inventorySyncError = null;
-    const pendingInventoryPayload = inventoryEventPayload({
-      tableNumber: 'BALCAO',
-      orderIds: [orderId],
-      reason: `Venda Balcão | Fechamento ${integrationId}`,
-      closedBillId: integrationId,
-    });
-
-    const batch = [
       {
-        sql: upsertClosedBill,
+        sql: insertClosedBill,
         args: [
           closedBill.id,
           closedBill.tableId,
@@ -8204,8 +8174,9 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
       {
         sql: "INSERT INTO audit_logs (id, action, details, table_number, origin, author_id, author_name, timestamp) VALUES (?, 'counter_sale_closed', ?, 'BALCAO', 'pdv', ?, ?, ?)",
         args: [
-          createId(),
+          identity.auditId,
           JSON.stringify({
+            fingerprint: identity.fingerprint,
             subtotal: closedBill.subtotal,
             serviceFee: 0,
             total: closedBill.total,
@@ -8220,14 +8191,6 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
           sellerId,
           sellerName,
           closedBill.closedAt,
-        ],
-      },
-      {
-        sql: "UPDATE integration_events SET status = 'pending_inventory', payload = ?, error = NULL, updated_at = ? WHERE id = ?",
-        args: [
-          JSON.stringify(pendingInventoryPayload),
-          Date.now(),
-          integrationId,
         ],
       },
     ];
@@ -8255,7 +8218,8 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
       inventorySyncError,
     };
   } catch (error) {
-    await failIntegrationEvent(integrationId, error);
+    const receipt = await counterReceipt(db, identity);
+    if (receipt) return receipt;
     throw error;
   }
 };

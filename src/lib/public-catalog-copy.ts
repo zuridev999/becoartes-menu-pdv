@@ -18,7 +18,7 @@ const entries: Array<[string, string, string, string?]> = [
   ['Omelete', 'Omelette', 'Omelette'],
   ['Calabresa', 'Brazilian sausage', 'Saucisse brésilienne calabresa'],
   ['Filé de Frango', 'Grilled chicken fillet', 'Filet de poulet grillé'],
-  ['Contra Filé Acebolado', 'Sirloin steak with onions', 'Faux-filet aux oignons'],
+  ['Contra Filé Acebolado', 'Sirloin steak with onions', 'Faux-filet de bœuf aux oignons'],
   ['Parmegiana de Frango', 'Chicken parmigiana', 'Poulet à la parmigiana'],
   ['Parmegiana de Carne', 'Beef parmigiana', 'Bœuf à la parmigiana'],
   ['Picanha Brasileira', 'Brazilian picanha steak', 'Picanha brésilienne'],
@@ -94,7 +94,7 @@ const entries: Array<[string, string, string, string?]> = [
   ['Café', 'Coffee', 'Café', 'Café'],
   ['Refrigerantes', 'Soft drinks', 'Sodas', 'Refrescos'],
   ['Monster Mango Loko', 'Monster Mango Loco', 'Monster Mango Loco'],
-  ['Água Tônica FYS 350ml', 'FYS tonic water 350 ml', 'Tonic FYS 350 ml'],
+  ['Água Tônica FYS 350ml', 'FYS tonic water 350 ml', 'Eau tonique FYS 350 ml'],
   ['Itubaína Retrô 350ml', 'Itubaína Retrô 350 ml', 'Itubaína Retrô 350 ml'],
   ['Guaraná Zero 350ml', 'Guaraná Zero 350 ml', 'Guaraná Zero 350 ml'],
   ['Fanta Laranja', 'Fanta Orange', 'Fanta orange', 'Fanta Naranja'],
@@ -175,7 +175,7 @@ for (const [pt, en, fr, es] of [
   ['Omelete', 'Omelette', 'Omelette', 'Tortilla'],
   ['Calabresa', 'Brazilian sausage', 'Saucisse calabresa', 'Salchicha brasileña'],
   ['Filé de Frango', 'Grilled chicken fillet', 'Filet de poulet grillé', 'Filete de pollo'],
-  ['Contra Filé Acebolado', 'Sirloin steak with onions', 'Faux-filet aux oignons', 'Lomo con cebolla'],
+  ['Contra Filé Acebolado', 'Sirloin steak with onions', 'Faux-filet de bœuf aux oignons', 'Lomo con cebolla'],
   ['Parmegiana de Frango', 'Chicken parmigiana', 'Poulet à la parmigiana', 'Pollo a la parmesana'],
   ['Parmegiana de Carne', 'Beef parmigiana', 'Bœuf à la parmigiana', 'Carne a la parmesana'],
 ]) entries.push([`${pt} para 2 (batata inclusa)`, `${en} for two (fries included)`, `${fr} pour deux (frites incluses)`, `${es} para dos (papas incluidas)`]);
@@ -184,8 +184,8 @@ for (const [pt, en, fr] of [
   ['omelete recheado', 'filled omelette', 'omelette garnie'],
   ['calabresa acebolada', 'Brazilian sausage with onions', 'saucisse calabresa aux oignons'],
   ['filé de frango grelhado', 'grilled chicken fillet', 'filet de poulet grillé'],
-  ['contra filé acebolado', 'sirloin steak with onions', 'faux-filet aux oignons'],
-]) entries.push([`Feito para dividir: duas porções de ${pt}, arroz, feijão, salada e batata frita inclusa.`, `Made for sharing: two servings of ${en} with rice, beans, salad and fries.`, `À partager : deux portions de ${fr}, avec riz, haricots, salade et frites incluses.`]);
+  ['contra filé acebolado', 'sirloin steak with onions', 'faux-filet de bœuf aux oignons'],
+]) entries.push([`Feito para dividir: duas porções de ${pt}, arroz, feijão, salada e batata frita inclusa.`, `Made for sharing: two servings of ${en} with rice, beans, salad and fries.`, `À partager : deux portions ${fr.startsWith('omelette') ? "d’" : "de "}${fr}, avec riz, haricots, salade et frites incluses.`]);
 
 for (const [pt, en, fr] of [['frango', 'chicken', 'poulet'], ['carne', 'beef', 'bœuf']]) entries.push([
   `Feito para dividir: duas porções de parmegiana de ${pt}, arroz branco, farofa da casa, salada fresca e batata frita inclusa.`,
@@ -212,7 +212,7 @@ entries.push(
   ["Grupo compartilhado por caipirinha, caipiroska e saquerinha.", "Choose a flavor for your caipirinha, caipiroska or saquerinha.", "Choisissez la saveur de votre caipirinha, caipiroska ou saquerinha.", "Elige un sabor para tu caipirinha, caipiroska o saquerinha."],
   ["Calabresa pra 2", "Brazilian sausage for two", "Saucisse brésilienne pour deux", "Salchicha brasileña para dos"],
   ["File de Frango pra dois", "Chicken fillet for two", "Filet de poulet pour deux", "Filete de pollo para dos"],
-  ["Contra Filé pra dois", "Sirloin steak for two", "Faux-filet pour deux", "Bistec de lomo para dos"],
+  ["Contra Filé pra dois", "Sirloin steak for two", "Faux-filet de bœuf pour deux", "Bistec de lomo para dos"],
   ["Omelete pra dois", "Omelette for two", "Omelette pour deux", "Tortilla para dos"],
   ["Red Bull Energy Drink 250 ml", "Red Bull Energy Drink 250 ml", "Red Bull Energy Drink 250 ml", "Red Bull Energy Drink 250 ml"],
   ["Red Bull Zero 250 ml", "Red Bull Zero 250 ml", "Red Bull Zero 250 ml", "Red Bull Zero 250 ml"],
@@ -232,6 +232,22 @@ for (const [source, en, fr, es] of entries) {
   additionalCatalogCopy['fr-FR'][key] = fr;
   if (es) additionalCatalogCopy['es-ES'][key] = es;
 }
+
+for (const [source, translation] of Object.entries({
+  'Contra-filé acebolado': 'Faux-filet de bœuf aux oignons',
+  'Contra-filé acebolado para 2 (batata inclusa)': 'Faux-filet de bœuf aux oignons pour deux (frites incluses)',
+  'Pastelzinhos': 'Pastelzinhos brésiliens frits',
+  'Porção de Arroz': 'Portion de riz blanc',
+  'Porção de Feijão': 'Portion de haricots',
+  'Suco de Maçã 400ml': 'Jus de pomme 400 ml',
+  'Suco de Maçã 400 ml': 'Jus de pomme 400 ml',
+  'Suco de Maçã': 'Jus de pomme',
+  '4 unidades. sabor queijo, frango e carne': 'Quatre petits chaussons frits au fromage, au poulet ou au bœuf.',
+  'Porção individual de arroz branco.': 'Portion individuelle de riz blanc.',
+  'Porção individual de feijão.': 'Portion individuelle de haricots.',
+  '1 unidade de ovo frito.': 'Un œuf au plat.',
+  'Tônica com toque de limão siciliano e menos açúcar. Refrescante pura e a parceria certa para seu gin.': 'Eau tonique moins sucrée, avec une touche de citron. À déguster nature ou avec du gin.',
+})) additionalCatalogCopy['fr-FR'][normalizeCatalogText(source)] = translation;
 
 for (const [source, translation] of Object.entries({
   "Campari": "Campari",

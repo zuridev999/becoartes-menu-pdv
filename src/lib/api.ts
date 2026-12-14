@@ -327,7 +327,7 @@ const postJson = async <T>(path: string, body: unknown, options: RequestInit = {
   }
 
   if (!response.ok || !payload.ok) {
-    throw Object.assign(new Error(payload.error || `Falha na API (${response.status})`), { code: payload.errorCode });
+    throw Object.assign(new Error(payload.error || `Falha na API (${response.status})`), { code: payload.errorCode, status: response.status });
   }
 
   return payload.data as T;

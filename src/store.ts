@@ -162,7 +162,7 @@ export interface AppState {
   resolveService: (requestId: string) => void;
   clearServiceRequest: (requestId: string) => Promise<void>;
   closeBill: (data: Omit<ClosedBill, 'id' | 'closedAt'>) => Promise<boolean>;
-  closeCounterSale: (data: CounterSaleInput) => Promise<boolean>;
+  closeCounterSale: (data: CounterSaleInput) => Promise<boolean | 'rejected'>;
   updateTableStatus: (tableId: string, status: Table['status']) => Promise<boolean>;
   updateKitchenOrderStatus: (orderId: string, status: KitchenOrder['status'], completionMode?: 'notify' | 'delivered') => Promise<void>;
   addNotification: (message: string, type?: 'info' | 'error' | 'order' | 'service', tableId?: string) => void;
@@ -1412,28 +1412,21 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       const closeResult = await OperationalApi.closeCounterSale(data);
 
-      if (closeResult.skipped || !closeResult.closedBill || !closeResult.inventorySync) {
-        get().addNotification("Esta venda balcão já foi processada ou está em andamento.", "info");
-        await get().syncData();
+      const { closedBill: bill, inventorySync: stock } = closeResult;
+      if (!bill || bill.id !== `pdv_counter_${data.orderId}` || bill.id !== closeResult.integrationId ||
+          bill.total !== data.total || bill.payments?.[0]?.id !== data.payments[0]?.id ||
+          !Number.isFinite(bill.closedAt.getTime())) {
+        get().addNotification("Sem recibo correspondente. Confira a venda antes de continuar.", "error");
         return false;
       }
-
-      set((state) => ({
-        closedBills: [...state.closedBills, closeResult.closedBill]
-      }));
-
-      const inventorySuffix = closeResult.inventorySync.unmatched.length > 0
-        ? ` ${closeResult.inventorySync.unmatched.length} item(ns) sem vínculo de estoque.`
-        : '';
-      const pendingSuffix = closeResult.inventorySyncError
-        ? ' Baixa de estoque registrada como pendente para nova tentativa automática.'
-        : '';
-      get().addNotification(`Venda balcão finalizada com sucesso!${inventorySuffix}${pendingSuffix}`, 'info');
-
-      if (closeResult.inventorySync.movementCount || closeResult.inventorySync.unmatched.length > 0) {
-        await get().syncData({ includeCatalog: true });
+      set(state => ({ closedBills: [...state.closedBills.filter(row => row.id !== bill.id), bill] }));
+      const message = closeResult.skipped ? 'Venda balcão já registrada. Recibo conferido.' : 'Venda balcão finalizada com sucesso!';
+      const detail = closeResult.inventorySyncError ? ' Baixa de estoque pendente.'
+        : stock?.unmatched.length ? ` ${stock.unmatched.length} item(ns) sem vínculo de estoque.` : '';
+      get().addNotification(message + detail, 'info');
+      if (closeResult.skipped || stock?.movementCount || stock?.unmatched.length) {
+        void get().syncData({ includeCatalog: true });
       }
-
       return true;
     } catch (error) {
       console.error("Erro ao fechar venda balcão:", error);
@@ -1445,13 +1438,13 @@ export const useStore = create<AppState>((set, get) => ({
       }
 
       if (isNetworkError(error)) {
-        get().addNotification("Banco demorou para responder. Tente finalizar a venda balcão novamente.", "error");
+        get().addNotification("Resposta pendente. Confira a mesma venda sem cobrar novamente.", "error");
         return false;
       }
 
       const message = getErrorMessage(error);
-      get().addNotification(message ? `Erro na venda balcão: ${message}` : "Erro na venda balcão. Tente novamente.", "error");
-      return false;
+      get().addNotification(message ? `Erro na venda balcão: ${message}` : "Erro na venda balcão. Confira o recebimento.", "error");
+      return (error as {status?: number})?.status === 400 ? 'rejected' : false;
     }
   },
 

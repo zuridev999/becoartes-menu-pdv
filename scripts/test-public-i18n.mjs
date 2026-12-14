@@ -28,7 +28,19 @@ for (const locale of ['en-US', 'es-ES', 'fr-FR']) {
 assert.equal(getPublicLanguages().find((l) => l.code === 'fr-FR').enabled, true);
 assert.equal(getPublicLanguages({ publicLanguages: [{ code: 'fr-FR', enabled: false }] }).find((l) => l.code === 'fr-FR').enabled, false);
 assert.equal(getCatalogBaseTranslation('fr-FR', '  MARACUJÁ '), 'Fruit de la passion');
-assert.equal(getCatalogBaseTranslation('fr-FR', 'Contra Filé Acebolado para 2 (batata inclusa)'), 'Faux-filet aux oignons pour deux (frites incluses)');
+assert.equal(getCatalogBaseTranslation('fr-FR', 'Contra Filé Acebolado para 2 (batata inclusa)'), 'Faux-filet de bœuf aux oignons pour deux (frites incluses)');
+for (const [source, title] of [
+  ['Contra Filé Acebolado', 'Faux-filet de bœuf aux oignons'],
+  ['contra-filé ACEBOLADO', 'Faux-filet de bœuf aux oignons'],
+  ['Pastelzinhos', 'Pastelzinhos brésiliens frits'],
+  ['Porção de Arroz', 'Portion de riz blanc'],
+  ['Porção de Feijão', 'Portion de haricots'],
+  ['Suco de Maçã 400ml', 'Jus de pomme 400 ml'],
+  ['Suco de Maçã 400 ml', 'Jus de pomme 400 ml'],
+]) assert.equal(getCatalogBaseTranslation('fr-FR', source), title);
+assert.equal(getCatalogBaseTranslation('en-US', 'Contra Filé Acebolado'), 'Sirloin steak with onions');
+assert.equal(getCatalogBaseTranslation('es-ES', 'Contra Filé Acebolado para 2 (batata inclusa)'), 'Lomo con cebolla para dos (papas incluidas)');
+assert.match(getCatalogBaseTranslation('fr-FR', '4 unidades. sabor queijo, frango e carne'), /au fromage, au poulet ou au bœuf/);
 assert.equal(getCatalogBaseTranslation('en-US', 'Escolha o sabor'), 'Choose your flavor');
 assert.equal(getCatalogBaseTranslation('en-US', 'Caipirinha Artesanal'), 'Artisanal Caipirinha');
 assert.equal(getCatalogBaseTranslation('en-US', 'Caipirgin Artesanal'), 'Artisanal Gin Caipirinha');
@@ -57,4 +69,42 @@ if (snapshotPath) {
     }
   }
 }
-console.log(JSON.stringify({ ok: true, languages: 4, interfaceKeys: Object.keys(pt).length, checkedCatalogFields: checked }));
+const publicFrenchCatalogTitles = [
+  "Omelete para 2 (batata inclusa)", "Calabresa para 2 (batata inclusa)", "Filé de Frango para 2 (batata inclusa)",
+  "Omelete", "Calabresa", "Filé de Frango",
+  "Contra Filé Acebolado", "BATE BURGUER", "Pastelzinhos",
+  "Batata Frita", "Batata Frita Queijo Cremoso c/ Bacon", "Caipirinha",
+  "Caipiroska", "Saquerinha", "Gin Tônica Nacional (Apogee)",
+  "Negroni", "Heineken Zero Álcool", "Brahma Duplo Malte 600 ml",
+  "Porção de Arroz", "Porção de Feijão", "Ovo Frito",
+  "Água Sem Gás", "Água Com Gás", "Guaraná Antarctica",
+  "Coca-Cola Lata", "Coca-Cola Zero Lata", "Água Tônica FYS 350ml",
+  "Suco de Uva 400ml", "Suco de Maçã 400ml", "Cachaça Jambu",
+  "Cachaça", "Vodka Premium", "Gin",
+];
+for (const title of publicFrenchCatalogTitles) assert.ok(getCatalogBaseTranslation('fr-FR', title), `fr-FR: missing public catalog title: ${title}`);
+
+const frenchSnapshotPath = process.env.QR_FRENCH_CATALOG_SNAPSHOT;
+let checkedFrenchFields = 0;
+if (frenchSnapshotPath) {
+  const root = JSON.parse(readFileSync(frenchSnapshotPath, 'utf8'));
+  const snapshot = root.data ?? root;
+  const { categories, menuItems, modifierGroups } = snapshot.catalogData;
+  const activeCategories = categories.filter((category) => category.visible !== false);
+  const activeCategoryIds = new Set(activeCategories.map((category) => category.id));
+  const activeItems = menuItems.filter((item) => item.visible !== false && activeCategoryIds.has(item.categoryId));
+  const modifiers = modifierGroups.filter((group) => group.status === 'active');
+  const config = getPublicLanguages(snapshot.savedSettings).find((language) => language.code === 'fr-FR');
+  assert.ok(config?.enabled && activeItems.length > 0, 'Expected the French public menu with visible products.');
+  for (const item of [...activeCategories, ...activeItems, ...modifiers, ...modifiers.flatMap((group) => group.modifiers.filter((option) => option.status === 'active'))]) {
+    assert.ok(item.name?.trim(), 'A public catalog entry must have a title.');
+    for (const field of ['name', 'description']) {
+      const source = item[field]?.trim();
+      if (!source) continue;
+      assert.ok(config.catalog?.[item.id]?.[field]?.trim() || getCatalogBaseTranslation('fr-FR', source),
+        `fr-FR: untranslated ${field}: ${source}`);
+      checkedFrenchFields++;
+    }
+  }
+}
+console.log(JSON.stringify({ ok: true, languages: 4, interfaceKeys: Object.keys(pt).length, checkedCatalogFields: checked, checkedFrenchFields }));

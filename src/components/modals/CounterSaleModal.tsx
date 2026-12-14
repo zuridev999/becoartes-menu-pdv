@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CreditCard, Landmark, Plus, Search, ShoppingBag, Trash2, Wallet, X } from 'lucide-react';
 import { useStore, type Modifier, type OrderItem, type Product } from '../../store';
+import { readCheckout, settleCheckout } from '../../lib/counter-checkout';
 import { createId } from '../../lib/id';
 import { applyImageFallback, getImageSrc } from '../../lib/image';
 import { buildPdvCatalogCategories, getPdvCategoriesById, getPdvProductCategoryId } from '../../lib/pdv-catalog';
@@ -102,6 +103,9 @@ export function CounterSaleModal({
   const [paymentValidationMessage, setPaymentValidationMessage] = useState('');
   const [payments, setPayments] = useState<Array<{ id: string; method: PaymentMethod; amount: number }>>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const sellerId = useStore(state => state.currentSeller?.id || '');
+  const [checkout, setCheckout] = useState(() => readCheckout(sellerId));
+  const pending = checkout?.pending;
 
   const subtotal = getOrderItemsTotal(cart);
   const paid = payments.reduce((sum, payment) => sum + payment.amount, 0);
@@ -176,27 +180,26 @@ export function CounterSaleModal({
       addNotification('Seu perfil não pode finalizar venda.', 'error');
       return;
     }
-    if (cart.length === 0) {
+    if (!checkout || isSubmitting) return;
+    if (!pending && cart.length === 0) {
       addNotification('Adicione ao menos um produto na venda balcão.', 'error');
       return;
     }
-    if (remaining > 0) {
+    if (!pending && remaining > 0) {
       addNotification('Ainda falta lançar pagamento para finalizar.', 'error');
       return;
     }
-    if (change > 0 && !hasCashPayment) {
+    if (!pending && change > 0 && !hasCashPayment) {
       addNotification('Troco só pode existir quando houver dinheiro.', 'error');
       return;
     }
     setIsSubmitting(true);
     try {
-      const success = await closeCounterSale({
-        items: cart,
-        payments,
-        subtotal,
-        total: subtotal,
-      });
-      if (success) onClose();
+      const sale = pending || { orderId: `counter_${payments[0].id}`, items: cart, payments, subtotal, total: subtotal };
+      if (await settleCheckout(sellerId, checkout, sale, closeCounterSale, setCheckout)) onClose();
+    } catch (error) {
+      addNotification(error instanceof Error && error.message.startsWith('Balcão atualizado')
+        ? error.message : 'Não foi possível proteger o recebimento. Confira o histórico do balcão.', 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -228,6 +231,20 @@ export function CounterSaleModal({
             </button>
           </div>
 
+          {!checkout || pending ? (
+            <section className="p-6 space-y-4 overflow-y-auto">
+              {!checkout ? <p>Armazenamento seguro indisponível. Use o PDV em uma aba com armazenamento habilitado.</p> : pending && <>
+                <h3 className="font-black text-xl">Recebimento em conferência</h3>
+                <p>{formatCurrency(pending.total)} · {pending.orderId.slice(-12)}</p>
+                {pending.items.map(item => <p key={item.id}>{item.quantity}× {item.name}</p>)}
+                <p>Não cobre novamente. O PDV vai conferir o recibo e concluir a mesma venda se faltar o registro.</p>
+                <button disabled={isSubmitting || !canCloseBill} onClick={finishCounterSale}
+                  className="w-full p-4 bg-emerald-400 text-black rounded-2xl font-black disabled:opacity-50">
+                  {isSubmitting ? 'Conferindo…' : 'Conferir e concluir a mesma venda'}
+                </button>
+              </>}
+            </section>
+          ) : <>
           <div className="counter-mobile-tabs" role="tablist" aria-label="Venda balcão"><button role="tab" aria-selected={mobilePane === 'products'} onClick={() => setMobilePane('products')}>Produtos</button><button role="tab" aria-selected={mobilePane === 'payment'} onClick={() => setMobilePane('payment')}>Pedido e pagamento ({cart.length})</button></div>
           <div className="counter-columns">
             <div className={`counter-products ${mobilePane !== 'products' ? 'counter-pane-hidden' : ''}`}>
@@ -439,6 +456,7 @@ export function CounterSaleModal({
               </div>
             </aside>
           </div>
+          </>}
         </div>
       </motion.div>
 

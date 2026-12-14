@@ -19,6 +19,7 @@ const env = {
   DELIVERY_OS_CRM_SYNC: 'disabled',
   PDV_ORIGIN_INSTALLATION: '',
   PORT: String(port),
+  BFF_LISTEN_HOST: '127.0.0.1',
   TURSO_DATABASE_URL: dbUrl,
   DEFAULT_MANAGER_PIN: '135790',
   DEFAULT_OPERATOR_PIN: '246801',
@@ -217,6 +218,10 @@ try {
   rmSync(dbFile, { force: true });
   const setupDb = createClient({url: dbUrl});
   await setupDb.execute('PRAGMA journal_mode=WAL');
+  await setupDb.batch([
+    "CREATE TABLE orders (id TEXT PRIMARY KEY, table_id TEXT REFERENCES tables(id), total REAL NOT NULL, status TEXT NOT NULL, origin TEXT DEFAULT 'pdv', created_by_id TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, payment_method TEXT, client_request_id TEXT)",
+    'CREATE TABLE order_items (id TEXT PRIMARY KEY, order_id TEXT REFERENCES orders(id), product_id TEXT REFERENCES menu(id), quantity INTEGER NOT NULL, price_at_time REAL NOT NULL, selected_modifiers TEXT, notes TEXT)',
+  ], 'write');
   setupDb.close();
   const boot = async () => {
     child = spawn(process.execPath, ['server/bff.mjs'], {
@@ -935,6 +940,9 @@ try {
   assert.equal(validatedIdentificationCoupon.data.coupon.selectedBenefit, 'identification');
 
   const identificationFixture = createClient({url:dbUrl});
+  await identificationFixture.execute(
+    "INSERT INTO menu (id, name, price, category_id, visible) VALUES ('unlinked_test','Produto sem vínculo Teste',100,'cat_test',1)",
+  );
   await identificationFixture.batch(["INSERT INTO orders(id,table_id,status,total) VALUES('identification_order','3','pending',100)","INSERT INTO order_items(id,order_id,product_id,quantity,price_at_time,selected_modifiers) VALUES('identification_item','identification_order','unlinked_test',1,100,'[]')"]);
   identificationFixture.close();
   const identificationSession = await getScalar("SELECT qr_session_revision FROM tables WHERE id='3'");
@@ -1017,7 +1025,7 @@ try {
     orderId: 'counter_pending_inventory',
     subtotal: 10,
     total: 10,
-    payments: [{ method: 'credit', amount: 10 }],
+    payments: [{ id: 'pending_inventory', method: 'credit', amount: 10 }],
     items: [{
       id: 'item_pending_inventory',
       productId: 'prod_pending_inventory',
@@ -1053,6 +1061,69 @@ try {
   }, admin.sessionToken);
   const afterReconciliationRetryStock = await getScalar("SELECT quantidade_atual FROM estoque_produtos WHERE id = 'stock_test'");
   assert.equal(Number(afterReconciliationRetryStock.quantidade_atual), 8, 'reconciliation retry must remain idempotent');
+
+  const counterAtomicSale = {
+    orderId: 'counter_atomic_failure',
+    subtotal: 19.90,
+    total: 19.90,
+    payments: [{ id: 'atomic_failure', method: 'credit', amount: 19.90 }],
+    items: [{ ...orderItem('item_counter_atomic'), productId: 'prod_counter_atomic', price: 19.90 }],
+  };
+  const counterPath = '/api/counter-sales/close';
+  const counterIntegrationId = 'pdv_counter_counter_atomic_failure';
+  await dbForReconciliation.execute(
+    "INSERT INTO menu (id, name, price, category_id, visible, remote_stock_id) VALUES ('prod_counter_atomic','Produto Balcão Teste',19.90,'cat_test',1,'stock_test')",
+  );
+  assert.equal((await post(counterPath, counterAtomicSale, '', 401)).ok, false);
+  await post(counterPath, { ...counterAtomicSale, orderId: undefined }, admin.sessionToken, 400);
+  await post(counterPath, { ...counterAtomicSale, orderId: 'counter_other_ref' }, admin.sessionToken, 400);
+  await post(counterPath, counterAtomicSale, operator.sessionToken, 403, REMOTE_IP_HEADERS);
+  await dbForReconciliation.execute(`
+    CREATE TRIGGER counter_fixture_abort BEFORE INSERT ON closed_bills
+    WHEN NEW.id='pdv_counter_counter_atomic_failure'
+    BEGIN SELECT RAISE(ABORT, 'counter test failed before close'); END`);
+  const failed = await post(counterPath, counterAtomicSale, admin.sessionToken, 500);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error, 'Serviço temporariamente indisponível.');
+  const counterCounts = () => getScalar(`
+    SELECT
+      (SELECT count(*) FROM orders WHERE id=?) AS orders,
+      (SELECT count(*) FROM order_items WHERE order_id=?) AS items,
+      (SELECT count(*) FROM closed_bills WHERE id=?) AS bills,
+      (SELECT count(*) FROM audit_logs WHERE action='counter_sale_closed' AND json_extract(details,'$.eventId')=?) AS audit,
+      (SELECT count(*) FROM estoque_movimentacoes WHERE order_id=? AND tipo_movimentacao='saida') AS stock
+  `, [counterAtomicSale.orderId, counterAtomicSale.orderId, counterIntegrationId, counterIntegrationId, counterAtomicSale.orderId]);
+  assert.deepEqual(Object.values(await counterCounts()), [0, 0, 0, 0, 0]);
+  assert.equal(Number((await getScalar('SELECT count(*) n FROM integration_events WHERE id=?', [counterIntegrationId])).n), 0);
+
+  await dbForReconciliation.execute('DROP TRIGGER counter_fixture_abort');
+  const [retried, concurrent] = await Promise.all([1, 2].map(() => post(counterPath, counterAtomicSale, admin.sessionToken)));
+  assert.deepEqual(concurrent.data.closedBill, retried.data.closedBill);
+  assert.notEqual(concurrent.data.skipped, retried.data.skipped);
+  assert.equal(retried.ok, true);
+  assert.equal(retried.data.closedBill.id, counterIntegrationId);
+  assert.equal(retried.data.closedBill.tableId, `counter:${counterAtomicSale.orderId}`);
+  assert.equal(retried.data.closedBill.tableNumber, 0);
+  assert.equal(retried.data.closedBill.total, 19.90);
+  const operationalOrder = await getScalar('SELECT table_id, origin FROM orders WHERE id=?', [counterAtomicSale.orderId]);
+  assert.equal(operationalOrder.table_id, null);
+  assert.equal(operationalOrder.origin, 'counter');
+  assert.equal((await getScalar('SELECT status FROM integration_events WHERE id=?', [counterIntegrationId])).status, 'completed');
+  await dbForReconciliation.execute("UPDATE integration_events SET updated_at=1 WHERE id='pdv_counter_counter_atomic_failure'");
+  const replay = await post(counterPath, counterAtomicSale, admin.sessionToken);
+  assert.equal(replay.data.skipped, true);
+  assert.deepEqual(replay.data.closedBill, retried.data.closedBill);
+  await post(counterPath, { ...counterAtomicSale, items: [{ ...counterAtomicSale.items[0], notes: 'outro pedido' }] }, admin.sessionToken, 409);
+  await post(counterPath, counterAtomicSale, operator.sessionToken, 409);
+  const receiptId = `receipt_${counterIntegrationId}`;
+  const audit = await getScalar('SELECT details FROM audit_logs WHERE id=?', [receiptId]);
+  await dbForReconciliation.execute({sql:"UPDATE audit_logs SET details='{}' WHERE id=?", args:[receiptId]});
+  await post(counterPath, counterAtomicSale, admin.sessionToken, 409);
+  await dbForReconciliation.execute({sql:'UPDATE audit_logs SET details=? WHERE id=?', args:[audit.details, receiptId]});
+  assert.deepEqual(Object.values(await counterCounts()), [1, 1, 1, 1, 1]);
+  const salesHistory = await fetchJson('/api/closed-bills', { token: admin.sessionToken, headers: AUTHORIZED_IP_HEADERS });
+  assert.ok(salesHistory.data.closedBills.some((bill) => bill.id === counterIntegrationId && bill.total === 19.90));
+  assert.equal((await getScalar('SELECT count(*) AS n FROM pragma_foreign_key_check')).n, 0);
 
   const appliedPayment = await getScalar("SELECT status, applied_closed_bill_id FROM table_payments WHERE id = 'partial_1'");
   assert.equal(appliedPayment.status, 'applied', 'partial payment should be applied after close');
@@ -1096,6 +1167,8 @@ try {
       'cancelamento_do_prato_mantem_adicional_com_sku_e_preco_historico',
       'cancelamento_do_adicional_separado_e_estoque_idempotente',
       'venda_balcao_com_estoque_pendente',
+      'venda_balcao_sem_mesa_fisica_com_fk_ativa',
+      'venda_balcao_falha_atomica_retry_e_historico',
       'reconciliacao_estoque_idempotente',
       'cupom_identificacao_reutilizavel_sem_desconto',
     ],

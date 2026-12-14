@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.36.1 - 2026-12-14
+
+- O balcão guarda a referência do recebimento entre abas e recargas, grava a venda em uma transação e confere o recibo em caso de repetição.
+- O cardápio público e o QR exibem títulos, descrições e textos alternativos corrigidos em francês.
+
 ## 1.36.0 - 2026-12-13
 
 - O PDV aceita uma tentativa de login por vez e protege a sessão durante a sincronização e as atualizações do aplicativo.

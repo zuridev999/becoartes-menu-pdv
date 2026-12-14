@@ -186,6 +186,7 @@ export interface ClosedBill {
 }
 
 export interface CounterSaleInput {
+  orderId: string;
   items: OrderItem[];
   payments: Array<{
     id?: string;
