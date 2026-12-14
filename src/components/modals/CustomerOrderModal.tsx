@@ -26,7 +26,7 @@ export function CustomerOrderModal({
   const [isSending, setIsSending] = useState(false);
   const [receipt, setReceipt] = useState<{nameOffer?: NameOffer} | null>(null);
   const finish = () => { onClose(); onSent?.(); };
-  const dialogRef = useDialogFocus(() => { if (receipt) finish(); else if (!isSending) onClose(); });
+  const dialogRef = useDialogFocus(() => { if (!isSending) onClose(); });
   
   const table = tables.find(t => t.id === currentTableId);
   if (!table) return null;
@@ -66,7 +66,7 @@ export function CustomerOrderModal({
         className="mobile-dialog w-full max-w-3xl bg-[#0a0a0c] rounded-[2rem] sm:rounded-[3rem] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[90vh] relative"
       >
         {receipt ? <OrderSent tableId={table.id} number={customerTabContext?.sourceTableNumber || table.number}
-          origin={origin} offer={receipt.nameOffer} finish={finish}/> : <>
+          origin={origin} offer={receipt.nameOffer} finish={finish} dismiss={onClose}/> : <>
         <div className="p-4 sm:p-10 border-b border-white/5 flex justify-between items-center gap-3 bg-white/[0.02]">
           <div className="flex items-center gap-3 sm:gap-6 min-w-0">
             <div className="w-12 h-12 sm:w-16 sm:h-16 bg-primary/20 rounded-2xl sm:rounded-3xl flex shrink-0 items-center justify-center text-primary">
