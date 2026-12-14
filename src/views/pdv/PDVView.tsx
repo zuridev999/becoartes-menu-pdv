@@ -1,3 +1,5 @@
+import './pdv-design.css';
+import { ElapsedTime } from '../../components/pdv/ElapsedTime';
 import { canOmitCancellationNotes } from '../../../server/auth/cancellation-notes.mjs';
 import { useEffect, useMemo, useState, useRef, type CSSProperties } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -5,7 +7,7 @@ import {
   Plus, 
   Minus,
   X,
-  PlusCircle,
+  PlusCircle, ReceiptText,
   LayoutDashboard,
   LogOut,
   Settings, Soup, Bell, Check, Trash2, Wallet, Sparkles, Clock, AlertTriangle, ChevronRight, ExternalLink, LockKeyhole, ShoppingBag, Search, Printer, Sun, Moon, History
@@ -203,7 +205,7 @@ export function PDVView() {
   const [cancelItemDialog, setCancelItemDialog] = useState<{ item: OrderItem; tableId: string; tableNumber: number; mode: 'all' | 'modifier' | 'product'; modifier?: OrderItem['selectedModifiers'][number] } | null>(null);
   const [expandedOrderItemId, setExpandedOrderItemId] = useState<string | null>(null);
   const [selectedOrderItemDetails, setSelectedOrderItemDetails] = useState<OrderItem | null>(null);
-  const [repeatItemDialog, setRepeatItemDialog] = useState<{ item: OrderItem; tableId: string; tableNumber: number } | null>(null);
+  const [repeatItemDialog, setRepeatItemDialog] = useState<{ item: OrderItem; tableId: string; tableNumber: number; orderId: string; lineId: string } | null>(null);
   const [cancelReasonCode, setCancelReasonCode] = useState('');
   const [cancelReasonNotes, setCancelReasonNotes] = useState('');
   
@@ -278,7 +280,7 @@ export function PDVView() {
   // Verificação de Modo Pânico (5 minutos) - considerando apenas as visíveis
   useEffect(() => {
     const checkPanic = () => {
-      const nowCheck = new Date();
+      const nowCheck = new Date(Date.now() + useStore.getState().serverTimeOffset);
       const hasOldAlert = pendingRequests.some(req => {
         const createdAt = req.createdAt instanceof Date ? req.createdAt : new Date(req.createdAt);
         const diffMinutes = (nowCheck.getTime() - createdAt.getTime()) / (1000 * 60);
@@ -756,10 +758,12 @@ export function PDVView() {
       </AnimatePresence>
 
       {/* HEADER */}
-      <PdvTicker enabled={settings.pdv?.tickerEnabled !== false} text={settings.pdv?.tickerText} />
-      <PdvGoalTicker totalToday={totalToday} />
+      <div className="pdv-tickers">
+        <PdvTicker enabled={settings.pdv?.tickerEnabled !== false} text={settings.pdv?.tickerText} />
+        <PdvGoalTicker totalToday={totalToday} />
+      </div>
       {/* Barra de comando: status do caixa + operador + ações rápidas em UMA linha. */}
-      <header className="mb-3 flex flex-wrap items-center justify-between gap-3 py-1">
+      <header className="pdv-top mb-3 flex flex-wrap items-center justify-between gap-3 py-1">
         <div className="flex min-w-0 items-center gap-3">
           <span className="relative flex h-2.5 w-2.5 shrink-0">
             <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${isOperationEnabled ? 'bg-emerald-400' : 'bg-amber-400'}`} />
@@ -772,7 +776,7 @@ export function PDVView() {
             <p className="truncate text-[10px] font-black uppercase tracking-[0.18em] text-zinc-500">
               {isSandboxMode ? 'Sandbox liberado' : (isCashOpen ? 'Caixa aberto' : 'Caixa fechado')}
               {' · '}{currentSeller.nickname || currentSeller.name}
-              {' · '}{getPermissionLabel(currentSeller)}
+              <span className="pdv-operator-role">{' · '}{getPermissionLabel(currentSeller)}</span>
             </p>
           </div>
         </div>
@@ -828,7 +832,7 @@ export function PDVView() {
         const missingToday = Math.max(0, dailyGoal - totalToday);
         const goalPercent = dailyGoal > 0 ? Math.min(100, Math.round((totalToday / dailyGoal) * 100)) : 0;
         return (
-          <section className="metal-surface metal-flow mb-3 rounded-[1.25rem]">
+          <section className="pdv-metrics metal-surface metal-flow mb-3" data-goal={canViewSalesTotals && dailyGoal > 0}>
             <div className={`grid ${canViewSalesTotals && dailyGoal > 0 ? 'grid-cols-2 md:grid-cols-5' : canViewSalesTotals ? 'grid-cols-2 md:grid-cols-3' : 'grid-cols-1 md:grid-cols-2'}`}>
               {canViewSalesTotals && (
                 <button
@@ -864,7 +868,7 @@ export function PDVView() {
                 </div>
               </div>
               <div className="border-l border-white/10 px-4 py-3 max-md:border-l-0 max-md:border-t">
-                <span className="block truncate text-[9px] font-black uppercase tracking-[0.16em] text-zinc-500">Mesas em aberto</span>
+                <span className="block truncate text-[9px] font-black uppercase tracking-[0.16em] text-zinc-500">Em aberto</span>
                 <span className="mt-0.5 block truncate text-lg font-black tabular-nums leading-tight text-amber-300">{formatCurrency(openTablesAmount)}</span>
               </div>
             </div>
@@ -886,7 +890,7 @@ export function PDVView() {
       })()}
 
       {/* Fileira de ações operacionais. */}
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="pdv-shortcuts mb-4 flex flex-wrap items-center gap-2">
         <button
           onClick={switchQrMode}
           disabled={!canUseQrModeSwitch || isSwitchingQrMode}
@@ -1106,7 +1110,7 @@ export function PDVView() {
           )}
           {/* SOLICITAÇÕES DE SERVIÇO */}
           {panelRequests.length > 0 && (
-            <div className="solid-panel flex-1 flex flex-col min-h-0 border-b border-white/5 relative z-10">
+            <div className="pdv-activity solid-panel flex-1 flex flex-col min-h-0 border-b border-white/5 relative z-10">
               <div className={`p-5 sm:p-8 border-b border-white/20 flex justify-between items-center ${hasPendingOtherRequests ? 'bg-rose-600 animate-pulse' : hasPendingOrderReadyRequests ? 'bg-blue-700' : 'bg-emerald-700'} shrink-0`}>
                 <h3 className="text-xs sm:text-sm font-black uppercase tracking-[0.16em] sm:tracking-[0.2em] flex items-center gap-3 text-white">
                   {pendingRequests.length > 0 ? <Bell size={16} className="animate-bounce" /> : <History size={16} />}
@@ -1134,8 +1138,7 @@ export function PDVView() {
                   return (
                     <motion.div 
                       key={req.id} 
-                      animate={!isResolved ? { y: [0, -4, 0] } : { y: 0 }}
-                      transition={{ repeat: Infinity, duration: 1, ease: "easeInOut" }}
+                      data-request-id={req.id} data-request={isResolved ? 'done' : isPendingOrderReady ? 'ready' : 'pending'}
                       onClick={() => {
                         setSelectedRequestForDetails(req);
                       }}
@@ -1163,9 +1166,9 @@ export function PDVView() {
                              )}
                            </div>
                            <p className={`text-[10px] font-black uppercase tracking-widest flex items-center gap-2 ${isResolved ? 'text-emerald-400' : isPendingOrderReady ? 'text-blue-100' : 'text-white/60'}`}>
-                             <Clock size={10} /> 
-                             {new Date(req.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} • 
-                             {isResolved ? 'Atendimento Concluído' : (req.type === 'order_ready' ? 'Retirar pedido pronto' : (req.type === 'new_order' ? 'Preparar Bebidas/Drinks' : (req.message || 'Aguardando atendimento')))}
+                             <Clock size={12} />
+                             {new Date(req.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}
+                             {isResolved ? ' · Atendido' : req.type === 'order_ready' ? ' · Retirar' : req.type === 'new_order' ? '' : req.message ? ' · ' + req.message : ''}
                            </p>
                            {location.secondary && (
                              <p className="mt-1 text-[9px] font-black uppercase tracking-[0.16em] text-white/65">
@@ -1188,7 +1191,8 @@ export function PDVView() {
                            )}
                          </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="pdv-request-controls flex items-center gap-2">
+                        {!isResolved && <ElapsedTime since={req.createdAt} />}
                         {canClearResolvedRequests && isResolved && (
                           <button
                             type="button"
@@ -1252,14 +1256,14 @@ export function PDVView() {
             initial={{ x: 600 }}
             animate={{ x: 0 }}
             exit={{ x: 600 }}
-            className="fixed inset-y-0 right-0 w-full sm:w-[500px] bg-[#0d0d0f] border-l border-white/10 z-[300] shadow-2xl p-4 sm:p-7 lg:p-9 flex flex-col"
+            className="pdv-drawer fixed inset-y-0 right-0 w-full sm:w-[500px] bg-[#0d0d0f] border-l border-white/10 z-[300] shadow-2xl p-4 sm:p-7 lg:p-9 flex flex-col"
           >
-            <div className="flex shrink-0 justify-between items-center mb-4">
+            <div className="pdv-table-heading flex shrink-0 justify-between items-center mb-4">
               <h2 className="text-4xl sm:text-5xl font-black italic tracking-tighter">Mesa <span className="text-primary">{selectedTable.number}</span></h2>
+              <TableNicknameEditor key={managedTable.id} table={managedTable} canEdit={can(currentSeller, 'updateTableStatus', permissionOverrides, userPermissionOverrides)} />
               <button type="button" aria-label="Fechar mesa" onClick={() => setSelectedTable(null)} className="p-4 glass rounded-2xl hover:text-rose-500 transition-all"><X size={24}/></button>
             </div>
 
-            <TableNicknameEditor key={managedTable.id} table={managedTable} canEdit={can(currentSeller, 'updateTableStatus', permissionOverrides, userPermissionOverrides)} />
 
             {isComandaMode && managedTable.number >= 1 && managedTable.number <= 50 && !managedTable.customerTab && (
               <div className="mb-5 shrink-0 rounded-2xl border border-primary/25 bg-primary/5 p-3">
@@ -1303,8 +1307,8 @@ export function PDVView() {
               </div>
             ) : (
               <div className="flex-1 flex flex-col overflow-hidden">
-                <div className="flex-1 overflow-y-auto space-y-2.5 pr-3 custom-scrollbar mb-8">
-                  <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-3">Pedidos Ativos</h4>
+                <div className="pdv-lines flex-1 overflow-y-auto custom-scrollbar">
+                  <h4 className="text-zinc-400">Pedidos ativos <span>{managedTable.orders.length}</span></h4>
                   {(managedTable?.orders || []).map(o => (
                     <TableOrderItemCard
                       key={o.id}
@@ -1315,6 +1319,7 @@ export function PDVView() {
                       onView={() => setSelectedOrderItemDetails(o)}
                       onToggle={() => setExpandedOrderItemId(expandedOrderItemId === o.id ? null : o.id)}
                       onRepeat={() => setRepeatItemDialog({
+                        orderId: `order_${createId()}`, lineId: createId(),
                         item: o,
                         tableId: managedTable?.id || selectedTable.id,
                         tableNumber: selectedTable.number,
@@ -1328,10 +1333,10 @@ export function PDVView() {
                   ))}
                 </div>
 
-                <div className="space-y-4 pt-6 border-t border-white/5">
-                  <div className="flex justify-between items-end mb-6">
+                <div className="pdv-settle">
+                  <div className="pdv-settle-total">
                     <div>
-                      <span className="text-[10px] font-black text-zinc-500 uppercase tracking-widest">Total Acumulado</span>
+                      <span className="text-[10px] font-black text-zinc-500 uppercase tracking-widest">Total da mesa</span>
                       <p className="text-4xl sm:text-5xl font-black italic tracking-tighter text-emerald-400">
                         {formatCurrency(getOrderItemsTotal(managedTable?.orders || []))}
                       </p>
@@ -1369,7 +1374,7 @@ export function PDVView() {
                             : 'text-zinc-600 opacity-50 cursor-not-allowed'
                         }`}
                       >
-                        Solicitar Conta
+                        Solicitar conta
                       </button>
                     </div>
                   </div>
@@ -1384,7 +1389,7 @@ export function PDVView() {
                           : 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
                       }`}
                     >
-                      ADICIONAR ITENS
+                      <Plus size={18}/> Adicionar itens
                     </button>
                     {getOrderItemsTotal(managedTable?.orders || []) > 0 && (
                       <button
@@ -1396,7 +1401,7 @@ export function PDVView() {
                             : 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
                         }`}
                       >
-                        FINALIZAR CONTA
+                        <ReceiptText size={18}/> Finalizar conta
                       </button>
                     )}
                     {isSuperAdmin && (managedTable.orders.length > 0 || managedTable.customerTab || managedTable.payments?.length) ? (
@@ -1429,6 +1434,10 @@ export function PDVView() {
         )}
       </AnimatePresence>
 
+      {/* The backdrop also absorbs rapid clicks while the busy catalog is inert. */}
+      {showProductMenu && selectedTable && managedTable && canAccessTable(managedTable) && (
+        <div aria-hidden="true" className="fixed inset-0 z-[499] bg-black/60" />
+      )}
       {/* PRODUCT SELECTION OVERLAY */}
       <AnimatePresence>
         {showProductMenu && selectedTable && managedTable && canAccessTable(managedTable) && (
@@ -1436,7 +1445,7 @@ export function PDVView() {
             initial={{ opacity: 0, scale: 1.1 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 1.1 }}
-            className="!fixed inset-0 z-[500] glass-card m-0 sm:m-6 xl:m-12 bg-transparent/95 border-white/10 flex flex-col overflow-hidden p-4 sm:p-8 xl:p-12"
+            aria-busy={isSendingOrder} inert={isSendingOrder || undefined} className="pdv-catalog !fixed inset-0 z-[500] glass-card m-0 sm:m-6 xl:m-12 bg-transparent/95 border-white/10 flex flex-col overflow-hidden p-4 sm:p-8 xl:p-12"
           >
             <TableProductSearchHeader
               tableNumber={selectedTable.number}
@@ -1445,7 +1454,7 @@ export function PDVView() {
               onClose={() => setShowProductMenu(false)}
             />
 
-            <div className="flex-1 flex flex-col lg:flex-row gap-4 lg:gap-8 overflow-hidden min-h-0">
+            <div className="pdv-products flex-1 flex flex-col lg:flex-row gap-4 lg:gap-8 overflow-hidden min-h-0">
                {/* CATEGORIES */}
                <div className="w-full lg:w-64 flex lg:flex-col gap-3 overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto pb-2 lg:pb-0 lg:pr-2 custom-scrollbar shrink-0">
                   {pdvCategories.map(cat => (
@@ -1474,7 +1483,6 @@ export function PDVView() {
                     {visiblePdvProducts.map(product => (
                       <motion.button
                         key={product.id}
-                        whileHover={{ x: 6 }}
                         onClick={() => {
                           if (!canAddOrderItem) return;
                           if (product.modifierGroups?.length) {
@@ -1491,7 +1499,7 @@ export function PDVView() {
                           });
                         }}
                         disabled={!canAddOrderItem}
-                        className={`min-w-0 w-full bg-[#121214] border border-white/10 rounded-3xl p-3 sm:p-4 flex items-center gap-3 group relative overflow-hidden text-left transition-all shadow-lg ${
+                        className={`pdv-product min-w-0 w-full bg-[#121214] border border-white/10 rounded-3xl p-3 sm:p-4 flex items-center gap-3 group relative overflow-hidden text-left transition-all shadow-lg ${
                           canAddOrderItem
                             ? 'hover:bg-[#1a1a1e]'
                             : 'opacity-40 grayscale cursor-not-allowed'
@@ -1529,7 +1537,7 @@ export function PDVView() {
             </div>
 
             {cart.length > 0 && (
-              <div className="mt-4 sm:mt-6 rounded-[2rem] border border-white/10 bg-black/35 overflow-hidden shrink-0">
+              <div className="pdv-review mt-4 sm:mt-6 rounded-[2rem] border border-white/10 bg-black/35 overflow-hidden shrink-0">
                 <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-white/10">
                   <div>
                     <p className="text-[9px] font-black uppercase tracking-[0.28em] text-primary">Pedido antes de enviar</p>
@@ -1605,7 +1613,7 @@ export function PDVView() {
               canSend={canSendOrderToProduction}
               onCancel={() => setShowProductMenu(false)}
               onConfirm={async () => {
-                if (!cart.length) return;
+                if (!cart.length || isSendingOrder) return;
                 setIsSendingOrder(true);
                 try {
                   await sendToKitchen(selectedTable.id, 'pdv', currentSeller?.id || 'sistema', undefined, {
@@ -1621,7 +1629,7 @@ export function PDVView() {
                   setShowProductMenu(false);
                 } catch (error) {
                   console.error('Erro ao registrar pedido da mesa:', error);
-                  addNotification('Não foi possível registrar o pedido. Confira o aviso na tela e tente novamente.', 'error');
+                  // sendToKitchen already displays the error. Keep the cart open for a safe retry.
                 } finally {
                   setIsSendingOrder(false);
                 }
@@ -1798,10 +1806,10 @@ export function PDVView() {
             onClose={() => setRepeatItemDialog(null)}
             onConfirm={async () => {
               const source = repeatItemDialog.item;
-              const orderId = `order_${createId()}`;
+              const { orderId, lineId } = repeatItemDialog;
               const repeatedItem: OrderItem = {
                 ...source,
-                id: createId(),
+                id: lineId,
                 orderId,
                 quantity: 1,
                 selectedModifiers: (source.selectedModifiers || []).map(modifier => ({ ...modifier })),
@@ -1810,7 +1818,7 @@ export function PDVView() {
               };
 
               try {
-                await OperationalApi.sendToKitchen({
+                const reply = await OperationalApi.sendToKitchen({
                   orderId,
                   tableId: repeatItemDialog.tableId,
                   total: getOrderItemTotal(repeatedItem),
@@ -1821,6 +1829,10 @@ export function PDVView() {
                   dispatchTargets: { kitchen: true, bar: true },
                 });
                 await syncData({ includeCatalog: false });
+                if (reply.duplicate) {
+                  addNotification('Repetição já registrada. Confira a mesa.', 'info');
+                  return;
+                }
                 await addAuditLog({
                   action: 'item_repeated',
                   details: { source_item_id: source.id, product_id: source.productId, quantity: 1 },
@@ -1829,7 +1841,10 @@ export function PDVView() {
                 });
                 addNotification(`1x ${source.name} adicionado novamente.`, 'order', repeatItemDialog.tableId);
               } catch (error) {
-                addNotification(error instanceof Error ? error.message : 'Não foi possível repetir o item.', 'error');
+                const message = (error as { status?: number })?.status && error instanceof Error
+                  ? error.message
+                  : 'Sem confirmação. Confira a mesa ou tente novamente nesta janela.';
+                addNotification(message, 'error');
                 throw error;
               }
             }}
@@ -1867,14 +1882,14 @@ export function PDVView() {
           <ActionDialog
             isOpen
             tone="danger"
-            title={cancelItemDialog.mode === 'product' ? 'Cancelar só o item?' : cancelItemDialog.mode === 'modifier' ? 'Remover só o adicional?' : 'Cancelar ambos?'}
+            title={cancelItemDialog.mode === 'product' ? 'Cancelar só o item?' : cancelItemDialog.mode === 'modifier' ? 'Remover só o adicional?' : cancelItemDialog.item.selectedModifiers?.length ? 'Cancelar item e adicionais?' : 'Cancelar item?'}
             description={cancelItemDialog.mode === 'product'
               ? `Cancelar ${cancelItemDialog.item.quantity}x ${cancelItemDialog.item.name} e manter ${cancelItemDialog.modifier?.name} como item próprio na Mesa ${cancelItemDialog.tableNumber}, pelo preço original.`
               : cancelItemDialog.mode === 'modifier'
               ? `Remover ${cancelItemDialog.item.quantity}x +${cancelItemDialog.modifier.name} de ${cancelItemDialog.item.name} na Mesa ${cancelItemDialog.tableNumber}. O prato permanece e o total será recalculado.`
-              : `Remover ${cancelItemDialog.item.quantity}x ${cancelItemDialog.item.name} e seus adicionais da Mesa ${cancelItemDialog.tableNumber}. O total será recalculado.`}
+              : `Mesa ${cancelItemDialog.tableNumber} · ${cancelItemDialog.item.quantity}× ${cancelItemDialog.item.name}${cancelItemDialog.item.selectedModifiers?.length ? " e adicionais" : ""} · ${formatCurrency(getOrderItemTotal(cancelItemDialog.item))}`}
             cancelLabel="Voltar"
-            confirmLabel={cancelItemDialog.mode === 'product' ? 'Manter adicional' : cancelItemDialog.mode === 'modifier' ? 'Remover adicional' : 'Cancelar ambos'}
+            confirmLabel={cancelItemDialog.mode === 'product' ? 'Manter adicional' : cancelItemDialog.mode === 'modifier' ? 'Remover adicional' : 'Confirmar cancelamento'}
             confirmDisabled={!cancelReasonCode || (!canOmitCancellationNotes(currentSeller) && cancelReasonNotes.trim().length < 3)}
             onClose={() => {
               setCancelItemDialog(null);

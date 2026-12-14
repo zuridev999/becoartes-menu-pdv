@@ -1,3 +1,4 @@
+import { Ban } from 'lucide-react';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore, type Table } from '../../store';
@@ -31,8 +32,8 @@ export function CancelTableButton({ table, onCancelled }: { table: Table; onCanc
 
   return <>
     <button type="button" onClick={() => { setCode(''); setNotes(''); setTarget(table); }}
-      className="w-full rounded-2xl border border-rose-500/30 bg-rose-500/10 py-3 text-xs font-black uppercase text-rose-400 hover:bg-rose-500/20 sm:col-span-2">
-      Cancelar toda a mesa
+      className="pdv-cancel-table w-full rounded-2xl border border-rose-500/30 bg-rose-500/10 py-3 text-xs font-black uppercase text-rose-400 hover:bg-rose-500/20 sm:col-span-2">
+      <Ban size={15}/> Cancelar toda a mesa
     </button>
     {target && createPortal(
       <ActionDialog isOpen tone="danger" title={`Cancelar toda a Mesa ${target.number}?`}

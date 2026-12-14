@@ -220,8 +220,8 @@ export function CounterSaleModal({
               </div>
               <div className="min-w-0 pr-14 sm:pr-0">
                 <p className="text-[10px] font-black uppercase tracking-[0.35em] text-amber-300">PDV</p>
-                <h2 className="text-2xl sm:text-4xl font-black italic tracking-tighter text-white leading-none">Venda Balcão</h2>
-                <p className="text-[11px] font-bold text-zinc-500 mt-1">Sem mesa, sem gorjeta, com baixa de estoque.</p>
+                <h2 className="text-2xl sm:text-4xl font-black italic tracking-tighter text-white leading-none">Venda balcão</h2>
+                <p className="text-[11px] font-bold text-zinc-500 mt-1">Sem mesa e sem taxa de serviço.</p>
               </div>
             </div>
             <button onClick={onClose} aria-label="Fechar venda balcão" className="absolute top-4 right-4 xl:static p-3 rounded-xl hover:text-rose-400">
@@ -243,7 +243,7 @@ export function CounterSaleModal({
               </>}
             </section>
           ) : <>
-          <div className="counter-mobile-tabs" role="tablist" aria-label="Venda balcão"><button role="tab" aria-selected={mobilePane === 'products'} onClick={() => setMobilePane('products')}>Produtos</button><button role="tab" aria-selected={mobilePane === 'payment'} onClick={() => setMobilePane('payment')}>Pedido e pagamento ({cart.length})</button></div>
+          <div className="counter-mobile-tabs" role="tablist" aria-label="Venda balcão"><button role="tab" aria-selected={mobilePane === 'products'} onClick={() => setMobilePane('products')}>Produtos</button><button role="tab" aria-selected={mobilePane === 'payment'} onClick={() => setMobilePane('payment')}>Pagamento ({cart.reduce((sum,item) => sum + item.quantity, 0)})</button></div>
           <div className="counter-columns">
             <div className={`counter-products ${mobilePane !== 'products' ? 'counter-pane-hidden' : ''}`}>
               <div className="mb-4 flex flex-col gap-3">
@@ -253,7 +253,7 @@ export function CounterSaleModal({
                     type="search"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    placeholder="Buscar produto para venda balcão"
+                    placeholder="Buscar produto"
                     aria-label="Buscar produto para venda balcão"
                     className="h-11 w-full rounded-2xl bg-white/[0.05] border border-white/15 pl-12 pr-5 text-sm font-bold text-white outline-none transition-colors placeholder:text-zinc-500 focus:border-amber-300/70 focus:bg-white/[0.07]"
                   />
@@ -295,16 +295,16 @@ export function CounterSaleModal({
                       key={product.id}
                       onClick={() => product.modifierGroups?.length ? setSelectedProduct(product) : addCounterItem(product)}
                       disabled={!canAddOrderItem}
-                      className="group min-h-24 min-w-0 w-full overflow-hidden rounded-3xl bg-[#121214] border border-white/10 p-3 sm:p-3.5 text-left hover:border-amber-300/50 hover:bg-[#1a1a1e] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                      data-hidden={!product.visible} className="pdv-counter-item group min-h-24 min-w-0 w-full overflow-hidden rounded-3xl bg-[#121214] border border-white/10 p-3 sm:p-3.5 text-left hover:border-amber-300/50 hover:bg-[#1a1a1e] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <div className="relative order-2 h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-zinc-950 sm:h-20 sm:w-20">
                           <img
                             src={getImageSrc(product.image, 320)}
                             loading="lazy" decoding="async"
-                            alt={product.name}
+                            alt=""
                             onError={applyImageFallback}
-                            className="h-full w-full object-contain object-center"
+                            className="h-full w-full object-cover object-center"
                           />
                           <span className="absolute bottom-1.5 right-1.5 flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400 text-black shadow-lg shadow-black/30">
                             <Plus size={18} strokeWidth={3} />
@@ -312,7 +312,7 @@ export function CounterSaleModal({
                         </div>
                         <div className="flex min-w-0 flex-1 flex-col self-stretch py-0.5">
                           <h3 className="line-clamp-2 break-words text-base font-black italic leading-tight tracking-tight text-white sm:text-lg">{product.name}</h3>
-                          <p className="mt-1 truncate text-[9px] font-black uppercase tracking-widest text-zinc-500">{product.categoryName || product.categoryId}</p>
+                          <p className="mt-1 truncate text-[9px] font-black uppercase tracking-widest text-zinc-500">{product.visible ? product.categoryName || product.categoryId : 'Oculto no cardápio'}</p>
                           <p className="mt-auto pt-3 text-lg font-black text-emerald-400 sm:text-xl">{formatCurrency(product.price)}</p>
                         </div>
                       </div>
@@ -346,7 +346,7 @@ export function CounterSaleModal({
                         )}
                         {item.notes && <p className="text-xs font-bold text-amber-200 mt-2">{item.notes}</p>}
                       </div>
-                      <button onClick={() => setCart((current) => current.filter((cartItem) => cartItem.id !== item.id))} className="p-2 rounded-xl bg-rose-500/10 text-rose-300">
+                      <button aria-label={`Remover ${item.name}`} onClick={() => setCart((current) => current.filter((cartItem) => cartItem.id !== item.id))} className="p-2 rounded-xl bg-rose-500/10 text-rose-300">
                         <Trash2 size={16} />
                       </button>
                     </div>
@@ -368,7 +368,7 @@ export function CounterSaleModal({
                     const Icon = option.icon;
                     return (
                       <button
-                        key={option.id}
+                        key={option.id} aria-pressed={paymentMethod === option.id}
                         onClick={() => {
                           setPaymentMethod(option.id);
                           setPaymentValidationMessage('');
@@ -407,7 +407,7 @@ export function CounterSaleModal({
                     Lançar
                   </button>
                 </div>
-                <p className="-mt-1 text-[10px] font-bold text-zinc-400">Digite 5000 para R$ 50,00. Confira o recebimento antes de lançar.</p>
+                <p className="-mt-1 text-[10px] font-bold text-zinc-400">Para R$ 50,00, digite 5000.</p>
 
                 {paymentValidationMessage && (
                   <div role="alert" className="rounded-2xl border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-xs font-bold leading-relaxed text-rose-200">
@@ -422,7 +422,7 @@ export function CounterSaleModal({
                         <span>{PAYMENT_OPTIONS.find((option) => option.id === payment.method)?.label}</span>
                         <div className="flex items-center gap-3">
                           <span>{formatCurrency(payment.amount)}</span>
-                          <button onClick={() => setPayments((current) => current.filter((item) => item.id !== payment.id))} className="text-rose-300">x</button>
+                          <button aria-label="Retirar pagamento" onClick={() => setPayments((current) => current.filter((item) => item.id !== payment.id))} className="text-rose-300">x</button>
                         </div>
                       </div>
                     ))}

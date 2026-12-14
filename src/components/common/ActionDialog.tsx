@@ -52,10 +52,14 @@ export function ActionDialog({
   const hasHeader = Boolean(title || description);
 
   const handleConfirm = async () => {
+    if (isSubmitting || confirmDisabled || (input && !value.trim())) return;
     setIsSubmitting(true);
     try {
       await onConfirm?.(value.trim());
       onClose();
+    } catch (error) {
+      // Each action reports its own error. Keep the current draft open for a retry.
+      console.error('Não foi possível confirmar a ação.', error);
     } finally {
       setIsSubmitting(false);
     }
@@ -68,12 +72,13 @@ export function ActionDialog({
       exit={{ opacity: 0 }}
       className="fixed inset-0 z-[900] flex items-center justify-center p-4 sm:p-8"
     >
-      <button aria-label="Fechar modal" className="absolute inset-0 bg-black/80 backdrop-blur-2xl" onClick={onClose} />
+      <button aria-label="Fechar modal" className="absolute inset-0 bg-black/80 backdrop-blur-2xl" disabled={isSubmitting} onClick={onClose} />
       <motion.div
         initial={{ scale: 0.94, y: 16 }}
         animate={{ scale: 1, y: 0 }}
         exit={{ scale: 0.94, y: 16 }}
-        className="relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden glass-card border-white/10 shadow-2xl"
+        role="dialog" aria-modal="true" aria-label={title}
+        className="action-panel relative z-10 flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden glass-card border-white/10 shadow-2xl"
       >
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 sm:p-10">
           {hasHeader ? (
@@ -81,12 +86,12 @@ export function ActionDialog({
               <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center ${isDanger ? 'bg-rose-500/10 text-rose-400' : 'bg-primary/10 text-primary'}`}>
                 {isDanger ? <AlertTriangle size={26} /> : <CheckCircle2 size={26} />}
               </div>
-              <button type="button" aria-label="Fechar confirmação" onClick={onClose} className="p-3 glass rounded-xl hover:text-rose-400 transition-all">
+              <button type="button" aria-label="Fechar confirmação" disabled={isSubmitting} onClick={onClose} className="p-3 glass rounded-xl hover:text-rose-400 transition-all">
                 <X size={18} />
               </button>
             </div>
           ) : (
-            <button type="button" aria-label="Fechar confirmação" onClick={onClose} className="absolute right-5 top-5 p-3 glass rounded-xl hover:text-rose-400 transition-all">
+            <button type="button" aria-label="Fechar confirmação" disabled={isSubmitting} onClick={onClose} className="absolute right-5 top-5 p-3 glass rounded-xl hover:text-rose-400 transition-all">
               <X size={18} />
             </button>
           )}
@@ -131,7 +136,7 @@ export function ActionDialog({
         </div>
 
         <div className="grid shrink-0 grid-cols-1 gap-3 border-t border-white/10 bg-black/30 p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] backdrop-blur-xl sm:grid-cols-2 sm:gap-4 sm:p-6">
-          <button onClick={onClose} className="flex-1 py-5 glass rounded-2xl font-black text-xs uppercase tracking-widest text-zinc-400 hover:text-white transition-all">
+          <button disabled={isSubmitting} onClick={onClose} className="flex-1 py-5 glass rounded-2xl font-black text-xs uppercase tracking-widest text-zinc-400 hover:text-white transition-all">
             {cancelLabel}
           </button>
           <button

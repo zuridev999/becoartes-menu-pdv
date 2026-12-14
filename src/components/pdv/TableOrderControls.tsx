@@ -22,7 +22,7 @@ export function TableProductSearchHeader({ tableNumber, query, onQueryChange, on
           <input
             type="search"
             aria-label="Buscar produtos em todas as categorias"
-            placeholder="Buscar produto em todas as categorias"
+            placeholder="Buscar produto"
             value={query}
             onChange={event => onQueryChange(event.target.value)}
             className="h-14 w-full rounded-2xl border border-white/10 bg-[#121214] pl-11 pr-4 text-sm font-bold text-white outline-none placeholder:text-zinc-500 focus:border-primary"
@@ -63,11 +63,11 @@ export function TableDispatchFooter({ cart, kitchen, bar, onKitchenChange, onBar
           )}
         </div>
       )}
-      <div className="mt-4 flex shrink-0 flex-col gap-4 border-t border-white/10 pt-4 sm:mt-6 sm:gap-4 sm:pt-6 lg:flex-row lg:items-center lg:justify-between">
+      <div className="pdv-dispatch mt-4 flex shrink-0 flex-col gap-4 border-t border-white/10 pt-4 sm:mt-6 sm:gap-4 sm:pt-6 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex gap-6 sm:gap-8">
           <div>
-            <span className="mb-1 block text-[10px] font-black uppercase tracking-widest text-zinc-500">Itens no Pedido</span>
-            <span className="text-2xl font-black italic tracking-tighter text-white sm:text-3xl">{cart.length} ITENS</span>
+            <span className="mb-1 block text-[10px] font-black uppercase tracking-widest text-zinc-500">Quantidade</span>
+            <span className="text-2xl font-black italic tracking-tighter text-white sm:text-3xl">{cart.reduce((n, item) => n + item.quantity, 0)} un.</span>
           </div>
           <div>
             <span className="mb-1 block text-[10px] font-black uppercase tracking-widest text-zinc-500">Subtotal</span>
@@ -75,9 +75,9 @@ export function TableDispatchFooter({ cart, kitchen, bar, onKitchenChange, onBar
           </div>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:gap-4">
-          <button type="button" onClick={onCancel} className="btn-beco rounded-3xl bg-zinc-800 px-8 py-5 text-base font-black sm:px-12 sm:py-8 sm:text-xl">CANCELAR</button>
+          <button type="button" onClick={onCancel} className="btn-beco rounded-3xl bg-zinc-800 px-8 py-5 text-base font-black sm:px-12 sm:py-8 sm:text-xl">Voltar</button>
           <button type="button" onClick={onConfirm} disabled={isSending || cart.length === 0 || !canSend} className="btn-beco btn-beco-purple rounded-3xl px-8 py-5 text-base font-black shadow-2xl shadow-primary/20 transition-all disabled:opacity-20 disabled:grayscale sm:px-16 sm:py-8 sm:text-xl xl:px-24">
-            {isSending ? 'SALVANDO...' : !kitchen && !bar ? 'REGISTRAR NA MESA' : 'CONFIRMAR E ENVIAR'}
+            {isSending ? 'Salvando…' : !kitchen && !bar ? 'Registrar na mesa' : 'Confirmar e enviar'}
           </button>
           {!canSend && <p className="text-center text-[10px] font-black uppercase tracking-widest text-rose-400 sm:text-right">Seu perfil não pode enviar pedido para produção/bar.</p>}
         </div>
