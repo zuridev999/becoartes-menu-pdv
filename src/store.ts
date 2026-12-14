@@ -1414,7 +1414,7 @@ export const useStore = create<AppState>((set, get) => ({
 
       const { closedBill: bill, inventorySync: stock } = closeResult;
       if (!bill || bill.id !== `pdv_counter_${data.orderId}` || bill.id !== closeResult.integrationId ||
-          bill.total !== data.total || bill.payments?.[0]?.id !== data.payments[0]?.id ||
+          Math.round(bill.total * 100) !== Math.round(data.total * 100) || bill.payments?.[0]?.id !== data.payments[0]?.id ||
           !Number.isFinite(bill.closedAt.getTime())) {
         get().addNotification("Sem recibo correspondente. Confira a venda antes de continuar.", "error");
         return false;
@@ -1444,7 +1444,7 @@ export const useStore = create<AppState>((set, get) => ({
 
       const message = getErrorMessage(error);
       get().addNotification(message ? `Erro na venda balcão: ${message}` : "Erro na venda balcão. Confira o recebimento.", "error");
-      return (error as {status?: number})?.status === 400 ? 'rejected' : false;
+      return [400, 403].includes((error as {status?: number})?.status || 0) ? 'rejected' : false;
     }
   },
 

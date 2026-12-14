@@ -606,7 +606,7 @@ export const OperationalApi = {
   },
 
   closeCounterSale(data: CounterSaleInput) {
-    return postJson<CloseBillResult>('/api/counter-sales/close', data)
+    return postJson<CloseBillResult>('/api/counter-sales/close', data, { signal: createRequestTimeoutSignal() })
       .then(result => ({
         ...result,
         closedBill: result.closedBill

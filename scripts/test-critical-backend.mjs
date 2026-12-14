@@ -21,6 +21,7 @@ const env = {
   PORT: String(port),
   BFF_LISTEN_HOST: '127.0.0.1',
   TURSO_DATABASE_URL: dbUrl,
+  BOOTSTRAP_ADMIN_PIN: '5632',
   DEFAULT_MANAGER_PIN: '135790',
   DEFAULT_OPERATOR_PIN: '246801',
   TABLET_SETUP_PIN: '975310',
@@ -280,6 +281,8 @@ try {
 
   const admin = await login('0719');
   const operator = await login('246801');
+  const pdvAdmin = await login('5632');
+  assert.equal(pdvAdmin.seller.id,'admin-bootstrap');
   const migrationLedger = await getScalar('SELECT COUNT(*) AS count FROM schema_migrations');
   assert.equal(Number(migrationLedger.count) > 0, true, 'empty database bootstrap should apply versioned migrations');
   await seedCatalogAndStock();
@@ -832,8 +835,8 @@ try {
     itemId: modifierItem.id, modifierId: 'stock_modifier', cancelContext: modifierCancelContext,
   }, operator.sessionToken, 403);
   const modifierCancelled = await post('/api/order-items/modifier/delete', {
-    itemId: modifierItem.id, modifierId: 'stock_modifier', cancelContext: modifierCancelContext,
-  }, admin.sessionToken);
+    itemId: modifierItem.id, modifierId: 'stock_modifier', cancelContext: { ...modifierCancelContext, reasonNotes: '' },
+  }, pdvAdmin.sessionToken);
   assert.equal(modifierCancelled.data.inventoryReversalCount, 1);
   assert.equal(Number((await getScalar("SELECT quantidade_atual FROM estoque_produtos WHERE id = 'stock_modifier'")).quantidade_atual), 10,
     'o cancelamento do adicional deve estornar só a sua baixa');
@@ -850,14 +853,14 @@ try {
   assert.equal(Number((await getScalar("SELECT quantidade_atual FROM estoque_produtos WHERE id = 'stock_modifier'")).quantidade_atual), 10);
   await post('/api/order-items/delete', {
     itemId: modifierItem.id,
-    cancelContext: { ...modifierCancelContext, itemName: modifierItem.name, quantity: 1,
+    cancelContext: { ...modifierCancelContext, reasonNotes: '', itemName: modifierItem.name, quantity: 1,
       sellerName: 'Admin', sellerPermission: 'admin' },
   }, operator.sessionToken, 403);
   await post('/api/order-items/delete', {
     itemId: modifierItem.id,
-    cancelContext: { ...modifierCancelContext, itemName: modifierItem.name, quantity: 1,
+    cancelContext: { ...modifierCancelContext, reasonNotes: '', itemName: modifierItem.name, quantity: 1,
       sellerName: 'Admin', sellerPermission: 'admin' },
-  }, admin.sessionToken);
+  }, pdvAdmin.sessionToken);
   assert.equal(Number((await getScalar("SELECT quantidade_atual FROM estoque_produtos WHERE id = 'stock_test'")).quantidade_atual), 9,
     'cancelamento posterior do prato não pode estornar o adicional uma segunda vez');
 
@@ -875,8 +878,8 @@ try {
     itemId: keptModifierItem.id, keepModifierId: 'stock_modifier', cancelContext: modifierCancelContext,
   }, operator.sessionToken, 403);
   const productOnlyCancel = await post('/api/order-items/product/delete', {
-    itemId: keptModifierItem.id, keepModifierId: 'stock_modifier', cancelContext: modifierCancelContext,
-  }, admin.sessionToken);
+    itemId: keptModifierItem.id, keepModifierId: 'stock_modifier', cancelContext: { ...modifierCancelContext, reasonNotes: '' },
+  }, pdvAdmin.sessionToken);
   assert.equal(productOnlyCancel.data.item.productId, 'prod_standalone_modifier');
   assert.equal(productOnlyCancel.data.item.price, 10.9, 'preço histórico do adicional não deve virar o preço atual do SKU');
   assert.equal(Number((await getScalar("SELECT COUNT(*) AS count FROM order_items WHERE id = 'item_keep_modifier'")).count), 0);

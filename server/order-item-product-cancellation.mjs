@@ -1,3 +1,4 @@
+import { canOmitCancellationNotes } from './auth/cancellation-notes.mjs';
 import { randomUUID } from 'node:crypto';
 
 const fail = (message, statusCode = 409) => {
@@ -19,7 +20,7 @@ export const createOrderItemProductCancellation = ({
   const reasonCode = normalizeText(cancelContext?.reasonCode);
   const reasonLabel = normalizeText(cancelContext?.reasonLabel);
   const reasonNotes = normalizeText(cancelContext?.reasonNotes);
-  if (!itemId || !keepModifierId || !reasonCode || !reasonLabel || (session?.osRole !== 'super_admin' && reasonNotes.length < 3)) {
+  if (!itemId || !keepModifierId || !reasonCode || !reasonLabel || (!canOmitCancellationNotes(session) && reasonNotes.length < 3)) {
     fail('Informe o item, o adicional a manter e a justificativa do cancelamento.', 400);
   }
 

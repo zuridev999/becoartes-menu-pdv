@@ -1,3 +1,4 @@
+import { canOmitCancellationNotes } from './auth/cancellation-notes.mjs';
 import { stockReversalStatements } from './inventory/cancel-reversal.mjs';
 
 export const createWholeItemCancellation = ({
@@ -12,7 +13,7 @@ export const createWholeItemCancellation = ({
   const reasonCode = normalizeText(safeCancelContext?.reasonCode);
   const reasonLabel = normalizeText(safeCancelContext?.reasonLabel);
   const reasonNotes = normalizeText(safeCancelContext?.reasonNotes);
-  if (!reasonCode || !reasonLabel || (session?.osRole !== 'super_admin' && reasonNotes.length < 3)) {
+  if (!reasonCode || !reasonLabel || (!canOmitCancellationNotes(session) && reasonNotes.length < 3)) {
     const error = new Error('Informe o motivo e uma justificativa para cancelar o item.');
     error.statusCode = 400;
     throw error;

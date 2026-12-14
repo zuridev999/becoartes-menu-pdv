@@ -1,3 +1,4 @@
+import { canOmitCancellationNotes } from '../../../server/auth/cancellation-notes.mjs';
 import { useEffect, useMemo, useState, useRef, type CSSProperties } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -1874,7 +1875,7 @@ export function PDVView() {
               : `Remover ${cancelItemDialog.item.quantity}x ${cancelItemDialog.item.name} e seus adicionais da Mesa ${cancelItemDialog.tableNumber}. O total será recalculado.`}
             cancelLabel="Voltar"
             confirmLabel={cancelItemDialog.mode === 'product' ? 'Manter adicional' : cancelItemDialog.mode === 'modifier' ? 'Remover adicional' : 'Cancelar ambos'}
-            confirmDisabled={!cancelReasonCode || (!isSuperAdmin && cancelReasonNotes.trim().length < 3)}
+            confirmDisabled={!cancelReasonCode || (!canOmitCancellationNotes(currentSeller) && cancelReasonNotes.trim().length < 3)}
             onClose={() => {
               setCancelItemDialog(null);
               setCancelReasonCode('');
@@ -1932,7 +1933,7 @@ export function PDVView() {
             }}
           >
             <CancellationReasonPicker code={cancelReasonCode} notes={cancelReasonNotes}
-              onCode={setCancelReasonCode} onNotes={setCancelReasonNotes} notesRequired={!isSuperAdmin} />
+              onCode={setCancelReasonCode} onNotes={setCancelReasonNotes} notesRequired={!canOmitCancellationNotes(currentSeller)} />
           </ActionDialog>
         )}
       </AnimatePresence>

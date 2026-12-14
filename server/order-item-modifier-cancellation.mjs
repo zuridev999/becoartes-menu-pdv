@@ -1,3 +1,4 @@
+import { canOmitCancellationNotes } from './auth/cancellation-notes.mjs';
 export const createSuperAdminItemCancellationGuard = (isSuperAdminSession) => async (session = null) => {
   const legacyAdmin = session?.permission === 'admin'
     && ['admin-bootstrap', 'admin-bypass', 'master'].includes(String(session?.id || ''));
@@ -28,7 +29,7 @@ export const createOrderItemModifierCancellation = ({
   const reasonCode = normalizeText(cancelContext?.reasonCode);
   const reasonLabel = normalizeText(cancelContext?.reasonLabel);
   const reasonNotes = normalizeText(cancelContext?.reasonNotes);
-  if (!itemId || !modifierId || !reasonCode || !reasonLabel || (session?.osRole !== 'super_admin' && reasonNotes.length < 3)) {
+  if (!itemId || !modifierId || !reasonCode || !reasonLabel || (!canOmitCancellationNotes(session) && reasonNotes.length < 3)) {
     const error = new Error('Informe o adicional, o motivo e uma justificativa para o cancelamento.');
     error.statusCode = 400;
     throw error;

@@ -7,7 +7,8 @@ import { readCheckout, settleCheckout } from '../../lib/counter-checkout';
 import { createId } from '../../lib/id';
 import { applyImageFallback, getImageSrc } from '../../lib/image';
 import { buildPdvCatalogCategories, getPdvCategoriesById, getPdvProductCategoryId } from '../../lib/pdv-catalog';
-import { getOrderItemTotal, getOrderItemsTotal } from '../../lib/totals';
+import { counterAmounts } from '../../lib/counter-money';
+import { getOrderItemTotal } from '../../lib/totals';
 import { ProductModal } from './ProductModal';
 
 type PaymentMethod = 'credit' | 'debit' | 'cash' | 'pix';
@@ -107,10 +108,7 @@ export function CounterSaleModal({
   const [checkout, setCheckout] = useState(() => readCheckout(sellerId));
   const pending = checkout?.pending;
 
-  const subtotal = getOrderItemsTotal(cart);
-  const paid = payments.reduce((sum, payment) => sum + payment.amount, 0);
-  const remaining = Math.max(0, subtotal - paid);
-  const change = Math.max(0, paid - subtotal);
+  const { subtotal, paid, remaining, change } = counterAmounts(cart, payments);
   const hasCashPayment = payments.some((payment) => payment.method === 'cash');
   const normalizedQuery = query.trim().toLowerCase();
   const categoriesById = useMemo(() => getPdvCategoriesById(categories), [categories]);
@@ -185,7 +183,7 @@ export function CounterSaleModal({
       addNotification('Adicione ao menos um produto na venda balcão.', 'error');
       return;
     }
-    if (!pending && remaining > 0) {
+    if (!pending && (remaining > 0 || !payments.length)) {
       addNotification('Ainda falta lançar pagamento para finalizar.', 'error');
       return;
     }
@@ -448,7 +446,7 @@ export function CounterSaleModal({
 
                 <button
                   onClick={finishCounterSale}
-                  disabled={isSubmitting || cart.length === 0 || remaining > 0 || !canCloseBill}
+                  disabled={isSubmitting || cart.length === 0 || !payments.length || remaining > 0 || !canCloseBill}
                   className="w-full h-16 rounded-3xl bg-emerald-400 text-black text-sm font-black uppercase tracking-[0.2em] shadow-2xl shadow-emerald-900/20 disabled:opacity-30"
                 >
                   {isSubmitting ? 'Finalizando...' : 'Finalizar venda balcão'}
