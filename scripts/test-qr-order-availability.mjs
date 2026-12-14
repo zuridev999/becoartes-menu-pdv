@@ -200,6 +200,21 @@ try {
   await request('/api/orders/send-to-kitchen', { body: accepted.body });
   assert.equal(await scalar(`SELECT COUNT(*) n FROM orders WHERE id='${accepted.orderId}'`), 1);
   assert.equal(await scalar('SELECT COUNT(*) n FROM estoque_movimentacoes'), movementsBeforeRetry);
+  const offer = accepted.result.data.nameOffer;
+  assert.equal(offer.orderId, accepted.orderId);
+  const saveName = (name, status, changes = {}) => request('/api/orders/guest-name', {
+    body: { name, origin: 'qr', tableId, publicAccessToken: access.qr, offer, ...changes }, status,
+  });
+  await saveName('Ana', 401, {publicAccessToken:''});
+  await saveName('Ana', 403, {offer: {...offer, orderId:'another'}});
+  await saveName('  ', 400);
+  await saveName('Ana', 403, {offer:{...offer,revision:offer.revision+1}});
+  await saveName('  Ana  Clara  ', 200);
+  await saveName('Outra pessoa', 409);
+  assert.equal((await db.execute({sql:'SELECT nickname FROM tables WHERE id=?',args:[tableId]})).rows[0].nickname, 'Ana Clara');
+  assert.equal(await scalar('SELECT COUNT(*) n FROM estoque_movimentacoes'), movementsBeforeRetry);
+  assert.equal(await scalar(`SELECT COUNT(*) n FROM orders WHERE id='${accepted.orderId}'`),1);
+  console.log('Nome opcional: pedido autenticado, proteção de apelido e nenhuma baixa adicional.');
   console.log('QR availability HTTP: stale carts, direct/recipe products and extras, exceptions, no rejected-order writes, public serialization, restore, negative stock/zero cost, PDV/tablet/delivery policies and retry idempotency passed.');
 } catch (error) {
   console.error(stderr);

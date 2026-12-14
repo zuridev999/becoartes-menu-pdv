@@ -42,6 +42,7 @@ export const createRouteHandlers = (services) => ({
       action: String(body.action || ''),
     }),
   }),
+  'POST /api/orders/guest-name': async body => services.acceptGuestName(body),
   'POST /api/orders/send-to-kitchen': async (body, context) => services.sendToKitchen(body, context.session, context.req),
   'GET /api/delivery/settings': async () => services.deliveryCommerce.publicConfig(),
   'POST /api/delivery/settings': async (body, context) => services.deliveryCommerce.saveSettings(body.settings, context.session),

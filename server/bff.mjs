@@ -17,6 +17,7 @@ import { runtimeDatabase } from './runtime-database.mjs';
 import { assertMigrationsApplied, runSchemaMigrations } from './migrations/schema.mjs';
 import { createApiHandler } from './routes/api-router.mjs';
 import { createAccessGuards, createRouteAccessEnforcer } from './routes/access-policy.mjs';
+import { acceptGuestName, issueNameOffer } from './order-guest-name.mjs';
 import { createRouteHandlers } from './routes/handlers.mjs';
 import { createStaticHandler } from './static-files.mjs';
 import { compactCatalogImages, createMenuImageHandler } from './menu-images.mjs';
@@ -4060,10 +4061,12 @@ const sendToKitchen = async ({
 
   await recordOrderSentAnalytics();
 
+  let offerTable;
   let inventorySync = null;
   let inventorySyncError = null;
   try {
-    const tableRes = await db.execute({ sql: "SELECT number FROM tables WHERE id = ? LIMIT 1", args: [tableId] });
+    const tableRes = await db.execute({ sql: "SELECT number, nickname, qr_session_revision FROM tables WHERE id = ? LIMIT 1", args: [tableId] });
+    offerTable = tableRes.rows[0];
     const tableNumber = Number(tableRes.rows[0]?.number || 0);
     const currentPayload = inventoryEventPayload({
       tableNumber,
@@ -4091,6 +4094,7 @@ const sendToKitchen = async ({
   }
 
   return {
+    nameOffer: !customerTabContext ? issueNameOffer(signSessionPayload, offerTable, orderId, tableId, safeOrigin) : undefined,
     request: {
       id: requestId,
       tableId,
@@ -8558,6 +8562,7 @@ const handlers = createRouteHandlers({
   saveQrMode,
   saveSettings,
   sendToKitchen,
+  acceptGuestName: body => acceptGuestName(db, signSessionPayload, body),
   setPdvLockState,
   setOsLockState,
   syncBeveragesFromInventory,

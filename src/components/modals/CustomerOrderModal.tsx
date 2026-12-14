@@ -1,12 +1,13 @@
 import { useDialogFocus } from '../../lib/use-dialog-focus';
 import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { X, ShoppingBag, Trash2, Send, CheckCircle2 } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { X, ShoppingBag, Trash2, Send } from 'lucide-react';
 import { useStore } from '../../store';
 import { getOrderItemTotal, getOrderItemsTotal } from '../../lib/totals';
 import { formatCurrency } from '../../lib/format';
 import { usePublicI18n } from '../../lib/public-i18n';
-import type { CustomerTabOrderContext } from '../../lib/api';
+import { OrderSent } from './OrderSent';
+import type { NameOffer, CustomerTabOrderContext } from '../../lib/api';
 
 export function CustomerOrderModal({
   onClose,
@@ -19,11 +20,13 @@ export function CustomerOrderModal({
   origin?: 'tablet' | 'qr';
   customerTabContext?: CustomerTabOrderContext;
 }) {
-  const dialogRef = useDialogFocus(onClose);
+
   const { currentTableId, tables, removeFromCart, sendToKitchen } = useStore();
   const { t, locale, catalogText } = usePublicI18n();
   const [isSending, setIsSending] = useState(false);
-  const [isSent, setIsSent] = useState(false);
+  const [receipt, setReceipt] = useState<{nameOffer?: NameOffer} | null>(null);
+  const finish = () => { onClose(); onSent?.(); };
+  const dialogRef = useDialogFocus(() => { if (receipt) finish(); else if (!isSending) onClose(); });
   
   const table = tables.find(t => t.id === currentTableId);
   if (!table) return null;
@@ -38,16 +41,11 @@ export function CustomerOrderModal({
   };
 
   const handleSendOrder = async () => {
-    if (isSending || isSent) return;
+    if (isSending || receipt) return;
     setIsSending(true);
     try {
-      await sendToKitchen(table.id, origin, undefined, customerTabContext);
-      setIsSent(true);
-      setTimeout(() => {
-        onClose();
-        onSent?.();
-        setIsSent(false);
-      }, 1800);
+      const result = await sendToKitchen(table.id, origin, undefined, customerTabContext);
+      if (result) setReceipt(result);
     } catch {
       // A store já apresenta a mensagem segura e específica da API.
     } finally {
@@ -67,27 +65,8 @@ export function CustomerOrderModal({
         animate={{ scale: 1, y: 0 }}
         className="mobile-dialog w-full max-w-3xl bg-[#0a0a0c] rounded-[2rem] sm:rounded-[3rem] border border-white/10 shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[90vh] relative"
       >
-        <AnimatePresence>
-          {isSent && (
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.8 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="absolute inset-0 z-[300] bg-emerald-500 flex flex-col items-center justify-center text-white p-12 text-center"
-            >
-              <motion.div
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                transition={{ type: 'spring', damping: 12 }}
-                className="w-32 h-32 bg-white/20 rounded-full flex items-center justify-center mb-8"
-              >
-                <CheckCircle2 size={80} />
-              </motion.div>
-              <h2 className="text-6xl font-black italic tracking-tighter mb-4">{t('success')}</h2>
-              <p className="text-2xl font-bold opacity-90 uppercase tracking-widest">{t('orderWasSent')}</p>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
+        {receipt ? <OrderSent tableId={table.id} number={customerTabContext?.sourceTableNumber || table.number}
+          origin={origin} offer={receipt.nameOffer} finish={finish}/> : <>
         <div className="p-4 sm:p-10 border-b border-white/5 flex justify-between items-center gap-3 bg-white/[0.02]">
           <div className="flex items-center gap-3 sm:gap-6 min-w-0">
             <div className="w-12 h-12 sm:w-16 sm:h-16 bg-primary/20 rounded-2xl sm:rounded-3xl flex shrink-0 items-center justify-center text-primary">
@@ -99,7 +78,7 @@ export function CustomerOrderModal({
               <p className="text-gray-500 font-black uppercase tracking-widest text-[9px] sm:text-xs">{t('reviewBeforeSending')}</p>
             </div>
           </div>
-          <button type="button" aria-label={t('close')} onClick={onClose} className="p-3 sm:p-4 glass rounded-full hover:bg-rose-500/20 text-rose-500 transition-all shrink-0">
+          <button type="button" aria-label={t('close')} disabled={isSending} onClick={onClose} className="p-3 sm:p-4 glass rounded-full hover:bg-rose-500/20 text-rose-500 transition-all shrink-0">
             <X size={24} className="sm:hidden" />
             <X size={32} className="hidden sm:block" />
           </button>
@@ -174,6 +153,7 @@ export function CustomerOrderModal({
               </button>
            </div>
         </div>
+        </>}
       </motion.div>
     </motion.div>
   );

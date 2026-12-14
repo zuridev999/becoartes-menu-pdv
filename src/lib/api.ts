@@ -63,7 +63,10 @@ type CloseBillResult = {
   inventorySyncError?: string | null;
 };
 
+export type NameOffer = { orderId: string; expires: number; revision: number; proof: string };
+
 type SendToKitchenResult = {
+  nameOffer?: NameOffer;
   duplicate?: boolean;
   request: Omit<ServiceRequest, 'createdAt' | 'tableNumber' | 'status'> & {
     createdAt: string;
@@ -515,6 +518,12 @@ export const ComandaApi = {
 };
 
 export const OperationalApi = {
+  saveGuestName(tableId: string, origin: 'tablet' | 'qr', offer: NameOffer, name: string) {
+    return postJson<{ saved: boolean }>('/api/orders/guest-name', {
+      tableId, origin, offer, name, publicAccessToken: getPublicTableAccessToken(tableId, origin),
+    }, { signal: createRequestTimeoutSignal(8000) });
+  },
+
   sendToKitchen(input: {
     orderId: string;
     tableId: string;

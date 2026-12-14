@@ -44,6 +44,7 @@ const PUBLIC_CUSTOMER_ROUTES = new Set([
 
 const PUBLIC_TABLE_ROUTES = new Set([
   'POST /api/orders/send-to-kitchen',
+  'POST /api/orders/guest-name',
   'POST /api/orders/status',
   'POST /api/audit-logs',
   'POST /api/service-requests',

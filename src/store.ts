@@ -6,7 +6,7 @@ import { ProductSchema, SellerSchema } from './lib/schemas';
 import { createId } from './lib/id';
 import { getOrderItemsTotal } from './lib/totals';
 import { postOSMessage } from './lib/osBridge';
-import { AdminApi, AppApi, CatalogApi, OperationalApi, OpsApi, getSessionToken, hasApiSessionToken, setApiSessionToken, type CashState, type CustomerTabOrderContext } from './lib/api';
+import { AdminApi, AppApi, CatalogApi, OperationalApi, OpsApi, getSessionToken, hasApiSessionToken, setApiSessionToken, type NameOffer, type CashState, type CustomerTabOrderContext } from './lib/api';
 import { operationalRequestError } from './lib/request-timeout';
 import { cancelOrderItemModifier } from './lib/order-item-modifier-cancellation';
 import { attachModifierGroupsToMenu, sortProductsByCatalogOrder } from './lib/catalog-menu';
@@ -34,7 +34,8 @@ let lastCatalogSyncAt = 0;
 let lastCatalogVersion = '0';
 const CATALOG_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 const RECENT_PUBLIC_ORDER_PROTECTION_MS = 120_000;
-const sendingOrderKeys = new Map<string, Promise<void>>();
+type OrderAcknowledgement = { nameOffer?: NameOffer } | void;
+const sendingOrderKeys = new Map<string, Promise<OrderAcknowledgement>>();
 const modifierGroupSaveTimers = new Map<string, number>();
 const MODIFIER_GROUP_SAVE_DEBOUNCE_MS = 550;
 
@@ -131,7 +132,7 @@ export interface AppState {
   removeOrderItemProduct: (itemId: string, keepModifierId: string, context: { tableId: string; tableNumber: number; reasonCode?: string; reasonLabel?: string; reasonNotes?: string }) => Promise<void>;
   removeFromCart: (itemId: string) => void;
   updateCartItemQuantity: (itemId: string, quantity: number) => void;
-  sendToKitchen: (tableId: string, origin?: 'tablet' | 'pdv' | 'qr', sellerId?: string, customerTabContext?: CustomerTabOrderContext, dispatchTargets?: ProductionDispatchTargets) => Promise<void>;
+  sendToKitchen: (tableId: string, origin?: 'tablet' | 'pdv' | 'qr', sellerId?: string, customerTabContext?: CustomerTabOrderContext, dispatchTargets?: ProductionDispatchTargets) => Promise<OrderAcknowledgement>;
   requestBill: (tableId: string) => void;
   requestService: (tableId: string, type: string, message?: string, customerTabContext?: CustomerTabOrderContext) => void;
   resolveService: (requestId: string) => void;
@@ -1125,8 +1126,8 @@ export const useStore = create<AppState>((set, get) => ({
         set(state => ({ tables: state.tables.map(t => t.id === tableId
           ? { ...t, cart: remainingCart(t.cart, table.cart) } : t) }));
         await get().syncData({ includeCatalog: false });
-        get().addNotification('Pedido já registrado. Confira a mesa.', 'info', tableId);
-        return;
+        if (origin === 'pdv') get().addNotification('Pedido já registrado. Confira a mesa.', 'info', tableId);
+        return { nameOffer: undefined };
       }
       const location = getCustomerTabLocationContext(table.number, customerTabContext);
 
@@ -1177,7 +1178,7 @@ export const useStore = create<AppState>((set, get) => ({
         } : t)
       }));
 
-      get().addNotification(
+      if (origin === 'pdv') get().addNotification(
         sendResult.sentToProduction === false ? `Itens registrados na ${location.label}.` : `Novo pedido: ${location.label}!`,
         'order',
         tableId,
@@ -1209,12 +1210,13 @@ export const useStore = create<AppState>((set, get) => ({
       if (sendResult.inventorySync?.movementCount || sendResult.inventorySync?.catalogVersion) {
         await get().syncData({ includeCatalog: true });
       }
+      return { nameOffer: sendResult.nameOffer };
     })();
 
     sendingOrderKeys.set(sendKey, sendPromise);
 
     try {
-      await sendPromise;
+      return await sendPromise;
     } catch (error) {
       console.error("Erro ao enviar pedido para a cozinha:", error);
       if (isSessionExpiredError(error)) {
