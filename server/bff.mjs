@@ -2448,6 +2448,7 @@ const getTables = async () => {
     number: Number(row.number),
     status: row.status,
     nickname: row.nickname || '',
+    guestName: row.guest_name || '',
     qrFlowOverride: row.qr_flow_override || null,
     qrSessionRevision: Number(row.qr_session_revision || 1),
     orders: ordersByTable[row.id] || [],
@@ -4065,7 +4066,7 @@ const sendToKitchen = async ({
   let inventorySync = null;
   let inventorySyncError = null;
   try {
-    const tableRes = await db.execute({ sql: "SELECT number, nickname, qr_session_revision FROM tables WHERE id = ? LIMIT 1", args: [tableId] });
+    const tableRes = await db.execute({ sql: "SELECT number, guest_name, qr_session_revision FROM tables WHERE id = ? LIMIT 1", args: [tableId] });
     offerTable = tableRes.rows[0];
     const tableNumber = Number(tableRes.rows[0]?.number || 0);
     const currentPayload = inventoryEventPayload({
@@ -6744,7 +6745,7 @@ const transferTable = async ({ fromTableId, toTableId }, session) => {
   await ensureTableAccess(fromTableId, session);
   await ensureTableAccess(toTableId, session);
   const ownerRes = await db.execute({
-    sql: "SELECT current_seller_id, qr_flow_override, nickname FROM tables WHERE id = ? LIMIT 1",
+    sql: "SELECT current_seller_id, qr_flow_override, nickname, guest_name FROM tables WHERE id = ? LIMIT 1",
     args: [fromTableId],
   });
   const ownerId = ownerRes.rows[0]?.current_seller_id || session?.id || null;
@@ -6759,10 +6760,11 @@ const transferTable = async ({ fromTableId, toTableId }, session) => {
         SET status = 'ordering',
             current_seller_id = ?,
             nickname = CASE WHEN nickname = '' THEN ? ELSE nickname END,
+            guest_name = CASE WHEN guest_name = '' THEN ? ELSE guest_name END,
             qr_flow_override = CASE WHEN qr_flow_override = 'mesa' THEN 'mesa' WHEN ? THEN 'mesa_until_close' ELSE qr_flow_override END
         WHERE id = ?
       `,
-      args: [ownerId, ownerRes.rows[0]?.nickname || '', inheritsMesaFlow ? 1 : 0, toTableId],
+      args: [ownerId, ownerRes.rows[0]?.nickname || '', ownerRes.rows[0]?.guest_name || '', inheritsMesaFlow ? 1 : 0, toTableId],
     },
   ], 'write');
   return { moved: true };

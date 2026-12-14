@@ -4,7 +4,7 @@ const signInput = (tableId, orderId, source, revision, expires) =>
   JSON.stringify(['order-guest-name', tableId, orderId, source, revision, expires]);
 
 export function issueNameOffer(sign, row, orderId, tableId, source) {
-  if (!row || row.nickname || !['qr', 'tablet'].includes(source)) return undefined;
+  if (!row || row.guest_name || !['qr', 'tablet'].includes(source)) return undefined;
   const expires = Date.now() + 15 * 60 * 1000;
   const revision = Number(row.qr_session_revision || 1);
   return { orderId, expires, revision, proof: sign(signInput(tableId, orderId, source, revision, expires)) };
@@ -21,10 +21,10 @@ export async function acceptGuestName(db, sign, { tableId, origin, offer, name, 
   const provided = Buffer.from(offer.proof);
   if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) deny(403);
   if (typeof name !== 'string' || name.length > 60 || !name.trim() || /[\p{Cc}\p{Cf}]/u.test(name)) deny(400);
-  // Never replace an operator's nickname or apply an old receipt after the table has been reused.
+  // Never replace the first guest's name or apply an old receipt after the table has been reused.
   const result = await db.execute({
-    sql: `UPDATE tables SET nickname = ?
-      WHERE id = ? AND status <> 'available' AND COALESCE(nickname, '') = ''
+    sql: `UPDATE tables SET guest_name = ?
+      WHERE id = ? AND status <> 'available' AND COALESCE(guest_name, '') = ''
         AND COALESCE(qr_session_revision, 1) = ?
         AND EXISTS (SELECT 1 FROM orders o WHERE o.id = ? AND o.table_id = tables.id
           AND o.origin = ? AND o.customer_tab_id IS NULL AND o.status IN ('pending','preparing','ready','closed'))`,

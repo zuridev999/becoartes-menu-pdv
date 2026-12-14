@@ -798,6 +798,7 @@ export const useStore = create<AppState>((set, get) => ({
             return {
               ...pendingClosure,
               status: 'available' as const,
+              guestName: '', nickname: '',
               orders: [],
               payments: [],
               cart: localTable?.cart || [],
@@ -1328,7 +1329,7 @@ export const useStore = create<AppState>((set, get) => ({
     pendingBillClosures.set(data.tableId, tableBeforeClosing);
     set((state) => ({
       tables: state.tables.map((table) => table.id === data.tableId
-        ? { ...table, status: 'available', orders: [], payments: [] }
+        ? { ...table, status: 'available', nickname: '', guestName: '', orders: [], payments: [] }
         : table),
       serviceRequests: state.serviceRequests.map((request) => request.tableId === data.tableId
         ? { ...request, status: 'resolved' }
@@ -1347,7 +1348,7 @@ export const useStore = create<AppState>((set, get) => ({
       pendingBillClosures.delete(data.tableId);
       set((state) => ({
         closedBills: [...state.closedBills, closeResult.closedBill],
-        tables: state.tables.map(t => t.id === data.tableId ? { ...t, status: 'available', orders: [], payments: [] } : t),
+        tables: state.tables.map(t => t.id === data.tableId ? { ...t, status: 'available', nickname: '', guestName: '', orders: [], payments: [] } : t),
         serviceRequests: state.serviceRequests.map(r => r.tableId === data.tableId ? { ...r, status: 'resolved' } : r)
       }));
       postOSMessage('bill_closed', {
@@ -1670,8 +1671,8 @@ export const useStore = create<AppState>((set, get) => ({
 
     set((state) => ({
       tables: state.tables.map(t => {
-        if (t.id === fromTableId) return { ...t, status: 'available', orders: [], currentSellerId: '' };
-        if (t.id === toTableId) return { ...t, status: 'ordering', orders: [...t.orders, ...fromTable.orders], currentSellerId: fromTable.currentSellerId || t.currentSellerId };
+        if (t.id === fromTableId) return { ...t, status: 'available', nickname: '', guestName: '', orders: [], currentSellerId: '' };
+        if (t.id === toTableId) return { ...t, status: 'ordering', guestName: t.guestName || fromTable.guestName, nickname: t.nickname || fromTable.nickname, orders: [...t.orders, ...fromTable.orders], currentSellerId: fromTable.currentSellerId || t.currentSellerId };
         return t;
       })
     }));
@@ -1695,7 +1696,7 @@ export const useStore = create<AppState>((set, get) => ({
 
     set((state) => ({
       tables: state.tables.map(t => {
-        if (tableIds.includes(t.id) && t.id !== targetTableId) return { ...t, status: 'available', orders: [], currentSellerId: '' };
+        if (tableIds.includes(t.id) && t.id !== targetTableId) return { ...t, status: 'available', nickname: '', guestName: '', orders: [], currentSellerId: '' };
         if (t.id === targetTableId) return { ...t, status: 'ordering', orders: [...t.orders, ...allOrders], currentSellerId: t.currentSellerId || state.tables.find(table => tableIds.includes(table.id) && table.currentSellerId)?.currentSellerId };
         return t;
       })

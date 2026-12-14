@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Search, ChevronRight } from 'lucide-react';
+import { UserRound, CheckCircle2, Search, ChevronRight } from 'lucide-react';
 import type { Table, ServiceRequest } from '../../types';
 import { formatCurrency } from '../../lib/format';
 import { getOrderItemsTotal } from '../../lib/totals';
@@ -25,7 +25,7 @@ export function PdvTableMap({ tables, requests, serviceTax, onlyActive, onOnlyAc
   }
   const filteringPaid = paidOnly && paid.length > 0;
   const visible = tables.filter(table => (filteringPaid ? paid.includes(table) : !onlyActive || occupied.includes(table)) &&
-    `${table.number} ${table.nickname || ''} ${table.customerTab?.customerName || ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    `${table.number} ${table.nickname || ''} ${table.guestName || ''} ${table.customerTab?.customerName || ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return <section className="pdv-table-map" aria-label="Mesas e conferência">
     <div className="pdv-map-heading"><div><h2>Mesas</h2><p>{occupied.length} em atendimento · {tables.length - occupied.length} livres</p></div>{modeAction}</div>
     {paid.length > 0 && <button className="pdv-paid-summary" onClick={() => setPaidOnly(value => !value)} aria-pressed={paidOnly}><CheckCircle2 size={25}/><span><strong>{paid.length} {paid.length === 1 ? 'mesa paga pelo cliente' : 'mesas pagas pelos clientes'}</strong><small>Conferir recebimento e dar baixa</small></span><ChevronRight size={22}/></button>}
@@ -44,9 +44,9 @@ export function PdvTableMap({ tables, requests, serviceTax, onlyActive, onOnlyAc
         const bill = requests.find(request => request.type === 'bill' && request.status === 'pending' && (request.tableId === table.id || request.sourceTableId === table.id));
         const free = table.status === 'available' && !table.customerTab;
         const status = online ? 'Pago · conferir' : bill ? (bill.message?.includes('maquininha') ? 'Maquininha solicitada' : 'Conta solicitada') : free ? 'Livre' : table.status === 'bill_requested' ? 'Conta solicitada' : table.customerTab?.status === 'paid' ? 'Comanda paga' : isPreparing(table) ? 'Em preparo' : 'Em atendimento';
-        return <button key={table.id} data-alert={alert ? (alert.readyOnly ? 'ready' : 'pending') : undefined} data-state={online ? 'paid' : free ? 'free' : bill || table.status === 'bill_requested' ? 'bill' : isPreparing(table) ? 'prep' : 'open'} onClick={() => onOpen(table)} className={`pdv-table-tile ${statusClass(table)} ${free ? 'is-free' : ''} ${bill && !online ? 'pdv-bill-attention' : ''}`} aria-label={`Mesa ${table.number}, ${online ? 'paga pelo cliente, aguardando conferência' : status}${alert ? ', ' + alert.count + (alert.count === 1 ? ' pendência' : ' pendências') : ''}`}>
+        return <button key={table.id} data-alert={alert ? (alert.readyOnly ? 'ready' : 'pending') : undefined} data-state={online ? 'paid' : free ? 'free' : bill || table.status === 'bill_requested' ? 'bill' : isPreparing(table) ? 'prep' : 'open'} onClick={() => onOpen(table)} className={`pdv-table-tile ${statusClass(table)} ${free ? 'is-free' : ''} ${bill && !online ? 'pdv-bill-attention' : ''}`} aria-label={`Mesa ${table.number}, ${online ? 'paga pelo cliente, aguardando conferência' : status}${alert ? ', ' + alert.count + (alert.count === 1 ? ' pendência' : ' pendências') : ''}${table.nickname ? ', apelido ' + table.nickname : ''}${table.guestName ? ', cliente ' + table.guestName : ''}`}>
           <span className="pdv-table-number"><small>Mesa</small> <strong>{table.number}</strong></span>
-          <span className="pdv-table-detail"><strong>{free ? 'Iniciar pedido' : formatCurrency(online ? (table.payments || []).filter(payment => payment.status === 'active').reduce((sum,payment) => sum + payment.amount, 0) : getOrderItemsTotal(table.orders))}</strong><span>{status}</span>{online && <small>{getOnlinePaymentLabel(table)} · confirmado</small>}{table.nickname && <small className="pdv-table-nickname">{table.nickname}</small>}{table.customerTab?.customerName && <small>{table.customerTab.customerName}</small>}</span>
+          <span className="pdv-table-detail"><strong>{free ? 'Iniciar pedido' : formatCurrency(online ? (table.payments || []).filter(payment => payment.status === 'active').reduce((sum,payment) => sum + payment.amount, 0) : getOrderItemsTotal(table.orders))}</strong><span>{status}</span>{online && <small>{getOnlinePaymentLabel(table)} · confirmado</small>}{table.nickname && <small className="pdv-table-nickname">{table.nickname}</small>}{table.guestName && <small className="pdv-guest" title={'Cliente · ' + table.guestName}><UserRound aria-hidden size={14}/><bdi>{table.guestName}</bdi></small>}{table.customerTab?.customerName && <small>{table.customerTab.customerName}</small>}</span>
           {alert && <span className="pdv-attention-count" aria-hidden="true">{alert.count}</span>}
           {online ? <CheckCircle2 size={23}/> : <ChevronRight size={18}/>}
         </button>;

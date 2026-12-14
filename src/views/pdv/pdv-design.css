@@ -470,3 +470,8 @@
  .pdv-lines .pdv-order-card-main .pdv-order-card-note{margin-top:2px}
  .pdv-mobile-shell .pdv-drawer .pdv-lines .pdv-order-card .pdv-order-card-main{min-height:0;padding-bottom:0}
 }
+
+.pdv-table-detail small.pdv-guest{display:flex;gap:4px;align-items:center;max-width:100%}
+.pdv-guest svg{flex-shrink:0}
+.pdv-guest bdi,.pdv-table-detail small.pdv-table-nickname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdv-table-heading .pdv-guest-line{font-size:14px;font-weight:500;line-height:1.25;margin:0;overflow-wrap:anywhere}

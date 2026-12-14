@@ -306,6 +306,14 @@ export const SCHEMA_MIGRATIONS = [
     description: 'Store grants for technical PDV cancellations and native receipts.',
     steps: [...jaxPdvGrantSchema,...jaxPdvReceiptSchema].map(executeSql),
   },
+  {
+    id: '20261214_0001_table_guest_name',
+    description: 'Guest name for the active attendance, separate from the staff nickname.',
+    steps: [
+      addColumn('tables', 'guest_name', "TEXT NOT NULL DEFAULT ''"),
+      executeSql("CREATE TRIGGER IF NOT EXISTS clear_table_guest_on_release AFTER UPDATE OF status ON tables WHEN NEW.status = 'available' AND NEW.guest_name <> '' BEGIN UPDATE tables SET guest_name = '' WHERE id = NEW.id; END"),
+    ],
+  },
 ];
 
 const quoteIdentifier = (value) => {

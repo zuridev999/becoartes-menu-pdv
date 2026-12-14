@@ -194,6 +194,8 @@ try {
   await submit([item('recipe', [{ id: 'recipe-extra', price: 0 }])]);
   assert.ok(await scalar("SELECT quantidade_atual n FROM estoque_produtos WHERE id='direct'") < 0);
   assert.equal(await scalar("SELECT cost n FROM menu WHERE id='sku'"), 0);
+  const setAlias = nickname => request('/api/tables/nickname', { token: admin, body: { tableId, nickname } });
+  await setAlias('Varanda');
   const accepted = await submit([item('sku')]);
   await db.execute("UPDATE catalog_availability_sources SET hidden=1,event_id='block-retry' WHERE source_id='direct'");
   const movementsBeforeRetry = await scalar('SELECT COUNT(*) n FROM estoque_movimentacoes');
@@ -211,7 +213,20 @@ try {
   await saveName('Ana', 403, {offer:{...offer,revision:offer.revision+1}});
   await saveName('  Ana  Clara  ', 200);
   await saveName('Outra pessoa', 409);
-  assert.equal((await db.execute({sql:'SELECT nickname FROM tables WHERE id=?',args:[tableId]})).rows[0].nickname, 'Ana Clara');
+  const names = async () => {
+    const row = (await db.execute({sql:'SELECT nickname, guest_name FROM tables WHERE id=?',args:[tableId]})).rows[0];
+    return [row.nickname, row.guest_name];
+  };
+  assert.deepEqual(await names(), ['Varanda', 'Ana Clara']);
+  await setAlias('Janela');
+  assert.deepEqual(await names(), ['Janela', 'Ana Clara']);
+  await db.execute({sql:"UPDATE tables SET status='available', qr_session_revision=qr_session_revision+1 WHERE id=?",args:[tableId]});
+  assert.deepEqual(await names(), ['', '']);
+  await db.execute({sql:"UPDATE tables SET status='ordering' WHERE id=?",args:[tableId]});
+  await saveName('Nome anterior', 401);
+  const fresh = await request('/api/table-access-token', { body: { origin: 'qr', tableId }, token: admin });
+  await saveName('Nome anterior', 409, { publicAccessToken: fresh.data.token });
+  assert.deepEqual(await names(), ['', '']);
   assert.equal(await scalar('SELECT COUNT(*) n FROM estoque_movimentacoes'), movementsBeforeRetry);
   assert.equal(await scalar(`SELECT COUNT(*) n FROM orders WHERE id='${accepted.orderId}'`),1);
   console.log('Nome opcional: pedido autenticado, proteção de apelido e nenhuma baixa adicional.');

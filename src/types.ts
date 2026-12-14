@@ -95,6 +95,7 @@ export interface Table {
   savedDiscount?: SavedDiscount | null;
   id: string;
   nickname?: string;
+  guestName?: string;
   number: number;
   status: 'available' | 'ordering' | 'waiting' | 'paid' | 'bill_requested';
   orders: OrderItem[];
