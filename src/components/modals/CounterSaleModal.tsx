@@ -1,5 +1,6 @@
+import { clampServiceFeePercent, formatPercent, MAX_SERVICE_FEE_PERCENT } from '../../lib/billing';
 import '../../views/admin/pdv-workspace.css';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CreditCard, Landmark, Plus, Search, ShoppingBag, Trash2, Wallet, X } from 'lucide-react';
 import { useStore, type Modifier, type OrderItem, type Product } from '../../store';
@@ -83,6 +84,8 @@ export function CounterSaleModal({
   canChangeItemQuantity,
   canEditItemNotes,
   canLaunchPayment,
+  canChangePaymentMethod,
+  canSplitPayment,
   canCloseBill,
 }: {
   onClose: () => void;
@@ -91,16 +94,19 @@ export function CounterSaleModal({
   canChangeItemQuantity: boolean;
   canEditItemNotes: boolean;
   canLaunchPayment: boolean;
+  canChangePaymentMethod: boolean;
+  canSplitPayment: boolean;
   canCloseBill: boolean;
 }) {
-  const { menu, categories, closeCounterSale, addNotification } = useStore();
+  const { menu, categories, settings, closeCounterSale, addNotification } = useStore();
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [activeCategory, setActiveCategory] = useState<string>('');
   const [mobilePane, setMobilePane] = useState<'products' | 'payment'>('products');
   const [query, setQuery] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | ''>('');
-  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentAmount, setPaymentAmount] = useState<string | null>(null);
+  const [includeTip, setIncludeTip] = useState(false);
   const [paymentValidationMessage, setPaymentValidationMessage] = useState('');
   const [payments, setPayments] = useState<Array<{ id: string; method: PaymentMethod; amount: number }>>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -108,8 +114,15 @@ export function CounterSaleModal({
   const [checkout, setCheckout] = useState(() => readCheckout(sellerId));
   const pending = checkout?.pending;
 
-  const { subtotal, paid, remaining, change } = counterAmounts(cart, payments);
-  const hasCashPayment = payments.some((payment) => payment.method === 'cash');
+  const tipPercent = clampServiceFeePercent(Number(settings.serviceTax ?? MAX_SERVICE_FEE_PERCENT));
+  const { subtotal, serviceFee, total, paid, remaining, change, invalidChange } =
+    counterAmounts(cart, payments, includeTip ? tipPercent : 0);
+  const canPay = canLaunchPayment && remaining > 0 && (canSplitPayment || !payments.length);
+  const amountDigits = paymentAmount ?? (paymentMethod && remaining > 0 ? String(Math.round(remaining * 100)) : '');
+  const finishButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (payments.length && !remaining) finishButton.current?.scrollIntoView({ block: 'nearest' });
+  }, [payments.length, remaining]);
   const normalizedQuery = query.trim().toLowerCase();
   const categoriesById = useMemo(() => getPdvCategoriesById(categories), [categories]);
   const pdvProducts = useMemo(
@@ -158,7 +171,12 @@ export function CounterSaleModal({
       addNotification('Selecione a forma de pagamento.', 'error');
       return;
     }
-    const amount = paymentAmount ? Number(paymentAmount) / 100 : remaining;
+    if (!canPay || (!canChangePaymentMethod && paymentMethod !== 'credit')) return;
+    const amount = Number(amountDigits) / 100;
+    if (amount < remaining && !canSplitPayment) {
+      setPaymentValidationMessage('Seu perfil precisa lançar o valor integral.');
+      return;
+    }
     if (amount <= 0) {
       addNotification('Informe um valor de pagamento maior que zero.', 'error');
       return;
@@ -170,7 +188,7 @@ export function CounterSaleModal({
     setPaymentValidationMessage('');
     setPayments((current) => [...current, { id: createId(), method: paymentMethod, amount }]);
     setPaymentMethod('');
-    setPaymentAmount('');
+    setPaymentAmount(null);
   };
 
   const finishCounterSale = async () => {
@@ -187,13 +205,13 @@ export function CounterSaleModal({
       addNotification('Ainda falta lançar pagamento para finalizar.', 'error');
       return;
     }
-    if (!pending && change > 0 && !hasCashPayment) {
+    if (!pending && invalidChange) {
       addNotification('Troco só pode existir quando houver dinheiro.', 'error');
       return;
     }
     setIsSubmitting(true);
     try {
-      const sale = pending || { orderId: `counter_${payments[0].id}`, items: cart, payments, subtotal, total: subtotal };
+      const sale = pending || { orderId: `counter_${payments[0].id}`, items: cart, payments, subtotal, serviceFee, total };
       if (await settleCheckout(sellerId, checkout, sale, closeCounterSale, setCheckout)) onClose();
     } catch (error) {
       addNotification(error instanceof Error && error.message.startsWith('Balcão atualizado')
@@ -221,7 +239,7 @@ export function CounterSaleModal({
               <div className="min-w-0 pr-14 sm:pr-0">
                 <p className="text-[10px] font-black uppercase tracking-[0.35em] text-amber-300">PDV</p>
                 <h2 className="text-2xl sm:text-4xl font-black italic tracking-tighter text-white leading-none">Venda balcão</h2>
-                <p className="text-[11px] font-bold text-zinc-500 mt-1">Sem mesa e sem taxa de serviço.</p>
+                <p className="text-[11px] font-bold text-zinc-500 mt-1">Sem mesa · venda direta</p>
               </div>
             </div>
             <button onClick={onClose} aria-label="Fechar venda balcão" className="absolute top-4 right-4 xl:static p-3 rounded-xl hover:text-rose-400">
@@ -234,6 +252,7 @@ export function CounterSaleModal({
               {!checkout ? <p>Armazenamento seguro indisponível. Use o PDV em uma aba com armazenamento habilitado.</p> : pending && <>
                 <h3 className="font-black text-xl">Recebimento em conferência</h3>
                 <p>{formatCurrency(pending.total)} · {pending.orderId.slice(-12)}</p>
+                {!!pending.serviceFee && <p>Gorjeta incluída · {formatCurrency(pending.serviceFee)}</p>}
                 {pending.items.map(item => <p key={item.id}>{item.quantity}× {item.name}</p>)}
                 <p>Não cobre novamente. O PDV vai conferir o recibo e concluir a mesma venda se faltar o registro.</p>
                 <button disabled={isSubmitting || !canCloseBill} onClick={finishCounterSale}
@@ -319,14 +338,26 @@ export function CounterSaleModal({
                     </button>
                   ))}
                 </div>
-              </div><div className="counter-mobile-total"><div><small>Total</small><br/><strong>{formatCurrency(subtotal)}</strong></div><button onClick={() => setMobilePane('payment')} disabled={!cart.length}>Ver pedido e pagar</button></div>
+              </div><div className="counter-mobile-total"><div><small>Total</small><br/><strong>{formatCurrency(total)}</strong></div><button onClick={() => setMobilePane('payment')} disabled={!cart.length}>Ver pedido e pagar</button></div>
             </div>
 
             <aside className={`counter-summary ${mobilePane !== 'payment' ? 'counter-pane-hidden' : ''}`}>
               <div className="p-4 border-b border-white/10">
                 <p className="text-[10px] font-black uppercase tracking-[0.3em] text-zinc-500">Total balcão</p>
-                <p className="text-3xl sm:text-4xl font-black italic tracking-tighter text-amber-300 mt-1">{formatCurrency(subtotal)}</p>
-                <p className="text-[9px] font-black uppercase tracking-widest text-zinc-600 mt-1">Taxa de serviço: R$ 0,00</p>
+                <p className="text-3xl sm:text-4xl font-black italic tracking-tighter text-amber-300 mt-1">{formatCurrency(total)}</p>
+                {tipPercent > 0 && (
+                  <button type="button" className="counter-tip" aria-pressed={includeTip}
+                    disabled={!cart.length || payments.length > 0 || isSubmitting}
+                    onClick={() => {
+                      setIncludeTip(value => !value);
+                      setPaymentAmount(null);
+                      setPaymentValidationMessage('');
+                    }}>
+                    <span>Incluir gorjeta · {formatPercent(tipPercent).replace('.', ',')}%</span>
+                    {includeTip && <strong>+ {formatCurrency(serviceFee)}</strong>}
+                  </button>
+                )}
+                {includeTip && <small>Produtos · {formatCurrency(subtotal)}</small>}
               </div>
 
               <div className="counter-cart custom-scrollbar space-y-3">
@@ -363,16 +394,17 @@ export function CounterSaleModal({
               </div>
 
               <div className="p-4 border-t border-white/10 space-y-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+                {(!payments.length || remaining > 0) && <>
                 <div className="grid grid-cols-4 gap-2">
                   {PAYMENT_OPTIONS.map((option) => {
                     const Icon = option.icon;
                     return (
                       <button
-                        key={option.id} aria-pressed={paymentMethod === option.id}
+                        key={option.id} disabled={!canPay || (!canChangePaymentMethod && option.id !== 'credit')} aria-pressed={paymentMethod === option.id}
                         onClick={() => {
                           setPaymentMethod(option.id);
                           setPaymentValidationMessage('');
-                          setPaymentAmount(remaining > 0 ? String(Math.round(remaining * 100)) : '');
+                          setPaymentAmount(null);
                         }}
                         className={`rounded-2xl border p-3 flex flex-col items-center gap-2 text-[9px] font-black uppercase tracking-widest transition-all ${
                           paymentMethod === option.id ? 'bg-amber-400 text-black border-amber-400' : 'bg-white/[0.03] border-white/10 text-zinc-400'
@@ -389,7 +421,7 @@ export function CounterSaleModal({
                   <input
                     id="counter-payment-amount"
                     type="text"
-                    value={formatPaymentInput(paymentAmount)}
+                    value={formatPaymentInput(amountDigits)}
                     inputMode="decimal"
                     pattern="[0-9.,]*"
                     onFocus={(event) => event.currentTarget.select()}
@@ -398,12 +430,16 @@ export function CounterSaleModal({
                       setPaymentValidationMessage('');
                     }}
                     onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.repeat) {
+                        event.preventDefault();
+                        addPayment();
+                      }
                       if (['e', 'E', '+', '-', ','].includes(event.key)) event.preventDefault();
                     }}
                     placeholder={remaining > 0 ? formatPaymentInput(String(Math.round(remaining * 100))) : '0,00'}
                     className="min-w-0 flex-1 h-12 rounded-2xl bg-white/[0.04] border border-white/15 px-4 text-xl font-black text-white outline-none focus:border-amber-300/60"
                   />
-                  <button type="button" onClick={addPayment} disabled={!canLaunchPayment || !paymentMethod} className="h-12 shrink-0 px-4 rounded-2xl bg-amber-400 text-black text-xs font-black uppercase tracking-widest disabled:opacity-30">
+                  <button type="button" onClick={addPayment} disabled={!canPay || !paymentMethod} className="h-12 shrink-0 px-4 rounded-2xl bg-amber-400 text-black text-xs font-black uppercase tracking-widest disabled:opacity-30">
                     Lançar
                   </button>
                 </div>
@@ -415,6 +451,8 @@ export function CounterSaleModal({
                   </div>
                 )}
 
+                </>}
+                {invalidChange && <p role="alert">Retire o pagamento em excesso. Só dinheiro permite troco.</p>}
                 {payments.length > 0 && (
                   <div className="space-y-2">
                     {payments.map((payment) => (
@@ -445,8 +483,9 @@ export function CounterSaleModal({
                 </div>
 
                 <button
+                  ref={finishButton}
                   onClick={finishCounterSale}
-                  disabled={isSubmitting || cart.length === 0 || !payments.length || remaining > 0 || !canCloseBill}
+                  disabled={isSubmitting || invalidChange || cart.length === 0 || !payments.length || remaining > 0 || !canCloseBill}
                   className="w-full h-16 rounded-3xl bg-emerald-400 text-black text-sm font-black uppercase tracking-[0.2em] shadow-2xl shadow-emerald-900/20 disabled:opacity-30"
                 >
                   {isSubmitting ? 'Finalizando...' : 'Finalizar venda balcão'}

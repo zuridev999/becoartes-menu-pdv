@@ -1,3 +1,4 @@
+import { guestNameSql } from '../server/order-guest-name.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -214,7 +215,7 @@ try {
   await saveName('  Ana  Clara  ', 200);
   await saveName('Outra pessoa', 409);
   const names = async () => {
-    const row = (await db.execute({sql:'SELECT nickname, guest_name FROM tables WHERE id=?',args:[tableId]})).rows[0];
+    const row = (await db.execute({sql:`SELECT nickname, ${guestNameSql} FROM tables WHERE id=?`,args:[tableId]})).rows[0];
     return [row.nickname, row.guest_name];
   };
   assert.deepEqual(await names(), ['Varanda', 'Ana Clara']);

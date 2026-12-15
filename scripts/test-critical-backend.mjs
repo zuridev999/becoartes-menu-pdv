@@ -1152,6 +1152,20 @@ try {
   assert.ok(salesHistory.data.closedBills.some((bill) => bill.id === counterIntegrationId && bill.total === 19.90));
   assert.equal((await getScalar('SELECT count(*) AS n FROM pragma_foreign_key_check')).n, 0);
 
+  const tipped = {
+    ...counterAtomicSale, orderId: 'counter_tip_credit', total: 22.49, serviceFee: 2.59,
+    items: [{...counterAtomicSale.items[0], id:'item_tip_credit'}],
+    payments: [{id:'tip_credit',method:'credit',amount:22.49}],
+  };
+  await post(counterPath, {...tipped, serviceFee: 2.58}, admin.sessionToken, 400);
+  await post(counterPath, {...tipped, serviceFee: 2.58, total:22.48,
+    payments:[{...tipped.payments[0],amount:22.48}]}, admin.sessionToken, 400);
+  const withTip = await post(counterPath, tipped, admin.sessionToken);
+  assert.equal(withTip.data.closedBill.serviceFee, 2.59);
+  const again = await post(counterPath, tipped, admin.sessionToken);
+  assert.equal(again.data.skipped, true);
+  assert.deepEqual(again.data.closedBill, withTip.data.closedBill);
+
   const appliedPayment = await getScalar("SELECT status, applied_closed_bill_id FROM table_payments WHERE id = 'partial_1'");
   assert.equal(appliedPayment.status, 'applied', 'partial payment should be applied after close');
   assert.ok(appliedPayment.applied_closed_bill_id, 'partial payment should point to closed bill');

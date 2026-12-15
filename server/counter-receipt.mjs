@@ -16,7 +16,7 @@ export function counterIdentity(data, sellerId) {
 export async function counterReceipt(db, { orderId, integrationId, sellerId, fingerprint, auditId }) {
   const { rows: [row] } = await db.execute({
     sql: `SELECT e.status, b.id, b.table_id, b.table_number, b.seller_id, b.seller_name,
-                 b.subtotal, b.total, b.payments, b.closed_at, a.details, o.id AS order_id
+                 b.subtotal, b.service_fee, b.total, b.payments, b.closed_at, a.details, o.id AS order_id
           FROM integration_events e
           LEFT JOIN closed_bills b ON b.id=e.id AND b.table_id=e.table_id
           LEFT JOIN audit_logs a ON a.id=? AND a.action='counter_sale_closed' AND a.author_id=b.seller_id
@@ -28,14 +28,16 @@ export async function counterReceipt(db, { orderId, integrationId, sellerId, fin
   const audit = JSON.parse(row.details || 'null');
   if (row.id !== integrationId || row.seller_id !== sellerId || row.order_id !== orderId ||
       row.table_id !== `counter:${orderId}` || !row.closed_at || audit?.eventId !== integrationId ||
-      audit.fingerprint !== fingerprint || audit.total !== row.total || JSON.stringify(audit.payments) !== row.payments) {
+      audit.fingerprint !== fingerprint || audit.subtotal !== row.subtotal || audit.serviceFee !== row.service_fee ||
+      Math.round(row.subtotal * 100) + Math.round(row.service_fee * 100) !== Math.round(row.total * 100) ||
+      audit.total !== row.total || JSON.stringify(audit.payments) !== row.payments) {
     throw Object.assign(new Error('Recebimento sem comprovante correspondente. Confira o histórico antes de continuar.'), { statusCode: 409 });
   }
   return {
     skipped: true, integrationId, inventorySync: null, inventoryStatus: row.status,
     closedBill: {
       id: row.id, tableId: row.table_id, tableNumber: row.table_number, sellerId: row.seller_id,
-      sellerName: row.seller_name, subtotal: row.subtotal, total: row.total, serviceFee: 0,
+      sellerName: row.seller_name, subtotal: row.subtotal, total: row.total, serviceFee: row.service_fee,
       discount: 0, discountReason: null, couponCode: null, couponBenefit: null, couponAmount: 0, payments: audit.payments, closedAt: row.closed_at,
     },
   };

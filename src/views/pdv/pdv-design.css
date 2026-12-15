@@ -475,3 +475,9 @@
 .pdv-guest svg{flex-shrink:0}
 .pdv-guest bdi,.pdv-table-detail small.pdv-table-nickname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pdv-table-heading .pdv-guest-line{font-size:14px;font-weight:500;line-height:1.25;margin:0;overflow-wrap:anywhere}
+
+.counter-summary .counter-tip{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;margin-top:6px;font-size:13px;font-weight:550;line-height:1.25;text-align:left}
+.counter-summary .counter-tip::before{content:"";flex:none;width:32px;height:20px;border-radius:12px;background:radial-gradient(circle at 10px 50%,white 6px,transparent 7px),#696970}
+.counter-summary .counter-tip[aria-pressed=true]::before{background:radial-gradient(circle at 22px 50%,white 6px,transparent 7px),#7950de}
+.counter-summary .counter-tip strong{margin-left:auto;white-space:nowrap}
+.counter-summary button:disabled{opacity:.52;cursor:default}

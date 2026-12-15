@@ -1,3 +1,4 @@
+import { clearGuest } from '../order-guest-name.mjs';
 // Called only after an authorized cancellation. Never cancels payments or tabs.
 export async function releaseEmptyTable({ db, tableId, session, createId, reason = 'last_item_cancelled' }) {
   if (!tableId) return false;
@@ -28,6 +29,7 @@ export async function releaseEmptyTableInTransaction({tx, tableId, session, crea
   });
   const released = Number(result.rowsAffected) === 1;
   if (released) {
+    await tx.execute(clearGuest(tableId));
     if (beforeResolveRequests) await beforeResolveRequests(tableId);
     await tx.execute({
       sql: "UPDATE service_requests SET status = 'resolved' WHERE table_id = ? AND status != 'resolved'",

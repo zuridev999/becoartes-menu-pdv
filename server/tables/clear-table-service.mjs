@@ -1,3 +1,4 @@
+import { clearGuest } from '../order-guest-name.mjs';
 import { releaseEmptyTable } from './release-empty-table.mjs';
 
 const httpError = (message, statusCode) => {
@@ -70,6 +71,7 @@ export const createClearTableService = ({
       sql: "UPDATE table_payments SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?) WHERE table_id = ? AND status = 'active'",
       args: [now, safeTableId],
     },
+    clearGuest(safeTableId),
     {
       sql: `UPDATE tables
         SET status = 'available', current_seller_id = NULL,

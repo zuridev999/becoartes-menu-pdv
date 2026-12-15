@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.37.0 - 2026-12-14
+
+- Venda balcão com gorjeta desligada por padrão, cálculo em centavos e conferência do recibo, incluindo pagamentos divididos.
+- PDV compacto com dois temas, filtros de mesas, tempo dos pedidos e alertas de atendimento.
+- Nome do cliente por atendimento no QR e tablet, independente do apelido da equipe. Mantém o esquema de dados da 1.36.1.
+- Cancelamento com motivos rápidos e texto dispensado para super admin.
+
 ## 1.36.1 - 2026-12-14
 
 - O balcão guarda a referência do recebimento entre abas e recargas, grava a venda em uma transação e confere o recibo em caso de repetição.

@@ -17,7 +17,7 @@ import { runtimeDatabase } from './runtime-database.mjs';
 import { assertMigrationsApplied, runSchemaMigrations } from './migrations/schema.mjs';
 import { createApiHandler } from './routes/api-router.mjs';
 import { createAccessGuards, createRouteAccessEnforcer } from './routes/access-policy.mjs';
-import { acceptGuestName, issueNameOffer } from './order-guest-name.mjs';
+import { acceptGuestName, issueNameOffer, guestNameSql, clearGuest, transferGuest } from './order-guest-name.mjs';
 import { createRouteHandlers } from './routes/handlers.mjs';
 import { createStaticHandler } from './static-files.mjs';
 import { compactCatalogImages, createMenuImageHandler } from './menu-images.mjs';
@@ -2402,7 +2402,7 @@ const canAuthorizeSavedDiscount = createDiscountAuthority({db,companyId:OS_EMPRE
 const savedDiscounts = createSavedDiscountService({db,isOwner:canAuthorizeSavedDiscount,assertNoPendingQr:assertNoPendingQrDiscount});
 const saveTableDiscount = async (data,session) => { if(lioService) await lioService.assertUnlocked(String(data.tableId),session); return formatSavedDiscount(await savedDiscounts.save(data,session)); };
 const getTables = async () => {
-  const tableRes = await db.execute("SELECT * FROM tables ORDER BY CAST(number AS INTEGER) ASC");
+  const tableRes = await db.execute(`SELECT *, ${guestNameSql} FROM tables ORDER BY CAST(number AS INTEGER) ASC`);
 
   const ordersByTable = await getActiveOrdersByTable();
   const paymentsRes = await db.execute(`
@@ -4066,7 +4066,7 @@ const sendToKitchen = async ({
   let inventorySync = null;
   let inventorySyncError = null;
   try {
-    const tableRes = await db.execute({ sql: "SELECT number, guest_name, qr_session_revision FROM tables WHERE id = ? LIMIT 1", args: [tableId] });
+    const tableRes = await db.execute({ sql: `SELECT number, ${guestNameSql}, qr_session_revision FROM tables WHERE id = ? LIMIT 1`, args: [tableId] });
     offerTable = tableRes.rows[0];
     const tableNumber = Number(tableRes.rows[0]?.number || 0);
     const currentPayload = inventoryEventPayload({
@@ -6708,7 +6708,7 @@ const updateTableStatus = async ({ tableId, status }, session) => {
   }
   const clearsOwner = status === 'available' || status === 'paid';
   const closesPhysicalSession = status === 'available';
-  await db.execute({
+  const changeStatus = {
     sql: `
       UPDATE tables
       SET status = ?,
@@ -6717,7 +6717,9 @@ const updateTableStatus = async ({ tableId, status }, session) => {
       WHERE id = ?
     `,
     args: [status, tableId],
-  });
+  };
+  if (closesPhysicalSession) await db.batch([changeStatus, clearGuest(tableId)], 'write');
+  else await db.execute(changeStatus);
   return { status, closedCustomerTabs };
 };
 
@@ -6745,7 +6747,7 @@ const transferTable = async ({ fromTableId, toTableId }, session) => {
   await ensureTableAccess(fromTableId, session);
   await ensureTableAccess(toTableId, session);
   const ownerRes = await db.execute({
-    sql: "SELECT current_seller_id, qr_flow_override, nickname, guest_name FROM tables WHERE id = ? LIMIT 1",
+    sql: "SELECT current_seller_id, qr_flow_override, nickname FROM tables WHERE id = ? LIMIT 1",
     args: [fromTableId],
   });
   const ownerId = ownerRes.rows[0]?.current_seller_id || session?.id || null;
@@ -6753,6 +6755,7 @@ const transferTable = async ({ fromTableId, toTableId }, session) => {
   await db.batch([
     { sql: "UPDATE orders SET table_id = ? WHERE table_id = ? AND status != 'closed'", args: [toTableId, fromTableId] },
     { sql: "UPDATE service_requests SET table_id = ? WHERE table_id = ? AND status != 'resolved'", args: [toTableId, fromTableId] },
+    transferGuest(fromTableId, toTableId), clearGuest(fromTableId),
     { sql: "UPDATE tables SET status = 'available', current_seller_id = NULL, qr_flow_override = CASE WHEN qr_flow_override = 'mesa' THEN 'mesa' ELSE NULL END, qr_session_revision = COALESCE(qr_session_revision, 1) + 1 WHERE id = ?", args: [fromTableId] },
     {
       sql: `
@@ -6760,11 +6763,10 @@ const transferTable = async ({ fromTableId, toTableId }, session) => {
         SET status = 'ordering',
             current_seller_id = ?,
             nickname = CASE WHEN nickname = '' THEN ? ELSE nickname END,
-            guest_name = CASE WHEN guest_name = '' THEN ? ELSE guest_name END,
             qr_flow_override = CASE WHEN qr_flow_override = 'mesa' THEN 'mesa' WHEN ? THEN 'mesa_until_close' ELSE qr_flow_override END
         WHERE id = ?
       `,
-      args: [ownerId, ownerRes.rows[0]?.nickname || '', ownerRes.rows[0]?.guest_name || '', inheritsMesaFlow ? 1 : 0, toTableId],
+      args: [ownerId, ownerRes.rows[0]?.nickname || '', inheritsMesaFlow ? 1 : 0, toTableId],
     },
   ], 'write');
   return { moved: true };
@@ -6787,6 +6789,7 @@ const joinTables = async ({ tableIds, targetTableId }, session) => {
   const batch = [
     ...sourceIds.map((id) => ({ sql: "UPDATE orders SET table_id = ? WHERE table_id = ? AND status != 'closed'", args: [targetTableId, id] })),
     ...sourceIds.map((id) => ({ sql: "UPDATE service_requests SET table_id = ? WHERE table_id = ? AND status != 'resolved'", args: [targetTableId, id] })),
+    ...sourceIds.map(clearGuest),
     ...sourceIds.map((id) => ({ sql: "UPDATE tables SET status = 'available', current_seller_id = NULL, qr_flow_override = CASE WHEN qr_flow_override = 'mesa' THEN 'mesa' ELSE NULL END, qr_session_revision = COALESCE(qr_session_revision, 1) + 1 WHERE id = ?", args: [id] })),
     {
       sql: `
@@ -7866,6 +7869,7 @@ const closeBillWithInventorySync = async (data, session = null) => {
           closedAt.toISOString(),
         ],
       })),
+      clearGuest(tableId),
       {
         sql: "UPDATE tables SET status = 'available', last_activity = ?, qr_flow_override = CASE WHEN qr_flow_override = 'mesa' THEN 'mesa' ELSE NULL END, qr_session_revision = COALESCE(qr_session_revision, 1) + 1 WHERE id = ?",
         args: [closedAt.toISOString(), tableId],
@@ -8045,8 +8049,9 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
   if (subtotalCents !== calculatedSubtotalCents) {
     throw new Error('Subtotal da venda balcão não confere com os itens.');
   }
-  if (totalCents !== subtotalCents) {
-    throw new Error('Venda balcão não possui taxa de serviço ou desconto. Total precisa ser igual ao subtotal.');
+  const serviceFeeCents = moneyToCents(data.serviceFee ?? 0, 'serviceFee');
+  if (serviceFeeCents < 0 || totalCents !== subtotalCents + serviceFeeCents) {
+    throw Object.assign(new Error('Total do balcão não confere com os itens e a gorjeta.'), { statusCode: 400 });
   }
   if (payments.length === 0) {
     throw new Error('Lance ao menos um pagamento antes de fechar a venda balcão.');
@@ -8057,14 +8062,14 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
 
   const validPaymentMethods = new Set(['credit', 'debit', 'cash', 'pix']);
   let paymentTotalCents = 0;
-  let hasCashPayment = false;
+  let cashCents = 0;
   let usesNonDefaultPaymentMethod = false;
   const normalizedPayments = payments.map((payment) => {
     if (!validPaymentMethods.has(payment?.method)) throw new Error('Forma de pagamento inválida.');
     if (payment.method !== DEFAULT_PAYMENT_METHOD) usesNonDefaultPaymentMethod = true;
-    if (payment.method === 'cash') hasCashPayment = true;
     const amountCents = moneyToCents(payment.amount || 0, 'payment.amount');
     if (amountCents <= 0) throw new Error('Pagamento precisa ter valor maior que zero.');
+    if (payment.method === 'cash') cashCents += amountCents;
     paymentTotalCents += amountCents;
     return {
       id: payment.id ? String(payment.id) : undefined,
@@ -8075,7 +8080,7 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
 
   if (usesNonDefaultPaymentMethod) requirePermission(session, 'changePaymentMethod', settings);
   if (paymentTotalCents < totalCents) throw new Error('Pagamentos lançados não cobrem o total da venda balcão.');
-  if (paymentTotalCents > totalCents && !hasCashPayment) {
+  if (paymentTotalCents - totalCents > cashCents) {
     throw new Error('Troco só pode existir quando houver pagamento em dinheiro.');
   }
 
@@ -8084,6 +8089,10 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
   const { orderId, integrationId } = identity;
   const existing = await counterReceipt(db, identity);
   if (existing) return existing;
+  const tipPercent = clampServiceFeePercent(settings?.serviceTax ?? MAX_SERVICE_FEE_PERCENT);
+  if (serviceFeeCents && serviceFeeCents !== Math.round(subtotalCents * tipPercent / 100)) {
+    throw Object.assign(new Error('Gorjeta diferente da configurada. Atualize a venda.'), { statusCode: 400 });
+  }
 
   await validateOrderItemsAvailability({
     items: safeItems,
@@ -8110,7 +8119,7 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
       sellerId,
       sellerName,
       subtotal: centsToMoney(subtotalCents),
-      serviceFee: 0,
+      serviceFee: centsToMoney(serviceFeeCents),
       discount: 0,
       discountReason: null,
       couponCode: null,
@@ -8179,7 +8188,7 @@ const closeCounterSaleWithInventorySync = async (data, session = null) => {
           JSON.stringify({
             fingerprint: identity.fingerprint,
             subtotal: closedBill.subtotal,
-            serviceFee: 0,
+            serviceFee: closedBill.serviceFee,
             total: closedBill.total,
             paid: centsToMoney(paymentTotalCents),
             change: centsToMoney(Math.max(0, paymentTotalCents - totalCents)),

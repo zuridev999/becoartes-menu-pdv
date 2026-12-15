@@ -6,7 +6,11 @@ import { canOmitCancellationNotes } from '../server/auth/cancellation-notes.mjs'
 const jambu = { price: 42.99, quantity: 1 };
 const promo = { price: 12.99, quantity: 1 };
 const combo = [jambu, promo];
-assert.deepEqual(counterAmounts(combo, [{amount:55.98}]), {subtotal:55.98, paid:55.98, remaining:0, change:0});
+assert.deepEqual(counterAmounts(combo, [{amount:55.98}]), {subtotal:55.98, total:55.98, serviceFee:0, invalidChange:false, paid:55.98, remaining:0, change:0});
+assert.deepEqual(counterAmounts([jambu],[{method:'credit',amount:20},{method:'debit',amount:28.58}],13),
+  {subtotal:42.99,total:48.58,serviceFee:5.59,paid:48.58,remaining:0,change:0,invalidChange:false});
+assert.equal(counterAmounts([jambu],[{method:'cash',amount:50}],13).change,1.42);
+assert.equal(counterAmounts([jambu],[{method:'pix',amount:43},{method:'cash',amount:1}]).invalidChange,true);
 assert.equal(counterAmounts(combo,[{amount:42.99},{amount:12.99}]).change,0);
 assert.equal(counterAmounts(combo,[{amount:55.97}]).remaining,0.01);
 assert.equal(counterAmounts(combo,[{amount:60}]).change,4.02);

@@ -1411,7 +1411,12 @@ export const useStore = create<AppState>((set, get) => ({
 
       const { closedBill: bill, inventorySync: stock } = closeResult;
       if (!bill || bill.id !== `pdv_counter_${data.orderId}` || bill.id !== closeResult.integrationId ||
-          Math.round(bill.total * 100) !== Math.round(data.total * 100) || bill.payments?.[0]?.id !== data.payments[0]?.id ||
+          Math.round(bill.total * 100) !== Math.round(data.total * 100) ||
+          Math.round(bill.subtotal * 100) !== Math.round(data.subtotal * 100) ||
+          Math.round(bill.serviceFee * 100) !== Math.round((data.serviceFee ?? 0) * 100) ||
+          bill.payments?.length !== data.payments.length || bill.payments.some((p, i) =>
+            p.id !== data.payments[i].id || p.method !== data.payments[i].method ||
+            Math.round(p.amount * 100) !== Math.round(data.payments[i].amount * 100)) ||
           !Number.isFinite(bill.closedAt.getTime())) {
         get().addNotification("Sem recibo correspondente. Confira a venda antes de continuar.", "error");
         return false;

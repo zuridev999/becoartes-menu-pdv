@@ -1650,6 +1650,8 @@ export function PDVView() {
             canChangeItemQuantity={can(currentSeller, 'changeItemQuantity', permissionOverrides, userPermissionOverrides)}
             canEditItemNotes={can(currentSeller, 'editItemNotes', permissionOverrides, userPermissionOverrides)}
             canLaunchPayment={canLaunchPayment}
+            canChangePaymentMethod={can(currentSeller, 'changePaymentMethod', permissionOverrides, userPermissionOverrides)}
+            canSplitPayment={can(currentSeller, 'splitPayment', permissionOverrides, userPermissionOverrides)}
             canCloseBill={canCloseBill}
           />
         )}
