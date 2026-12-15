@@ -1,4 +1,5 @@
 import './pdv-design.css';
+import './pdv-opcao-2.css';
 import { ElapsedTime } from '../../components/pdv/ElapsedTime';
 import { canOmitCancellationNotes } from '../../../server/auth/cancellation-notes.mjs';
 import { useEffect, useMemo, useState, useRef, type CSSProperties } from 'react';
@@ -138,15 +139,16 @@ function useThemeToggle() {
 
 function ThemeToggleButton() {
   const { isLight, toggleTheme } = useThemeToggle();
+  const label = isLight ? 'Mudar para tema escuro' : 'Mudar para tema claro';
   return (
     <button
       type="button"
-      aria-label={isLight ? 'Mudar para tema escuro' : 'Mudar para tema claro'}
+      aria-label={label}
       onClick={toggleTheme}
       className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/[0.03] text-zinc-400 transition-colors hover:border-accent/50 hover:text-accent"
-      title={isLight ? 'Mudar para tema escuro' : 'Mudar para tema claro'}
+      title={label}
     >
-      {isLight ? <Moon size={18} /> : <Sun size={18} />}
+      {isLight ? <Sun size={18} /> : <Moon size={18} />}
     </button>
   );
 }

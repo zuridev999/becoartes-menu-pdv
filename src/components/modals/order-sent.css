@@ -18,3 +18,28 @@
 .sent-save:disabled{opacity:.56}
 .sent-view{margin-top:4px}
 @media(max-height:540px){.order-sent{padding-block:14px 6px}.sent-badge{width:40px;height:40px;margin-bottom:10px}.sent-badge svg{width:23px}.order-sent h2{font-size:23px}.order-sent form{margin-top:12px;padding-top:12px}.order-sent form p{margin-bottom:10px}}
+
+/* Confirmação em folha inferior no celular */
+.light .fixed:has(>.mobile-dialog .order-sent){background:#11111773;backdrop-filter:blur(5px)}
+.light .mobile-dialog:has(.order-sent){background:#fff;border:none;box-shadow:0 -2px 48px #10101218}
+.light .mobile-dialog .order-sent{font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:#17171a;text-align:left;padding:32px 25px 30px;--action:#17171a;--soft:#606063;--field:#f4f4f5;--edge:#e3e3e6}
+.light .order-sent .sent-badge{width:50px;height:50px;margin:0 0 20px;color:#fff;background:#00885d;box-shadow:0 0 0 6px #e5f8ef}
+.light .order-sent .sent-badge svg{width:25px}
+.light .order-sent h2{font-size:30px;font-weight:700;letter-spacing:-.045em}
+.light .order-sent .sent-table{margin-top:4px}
+.light .order-sent label{font-weight:630;letter-spacing:-.035em}
+.light .order-sent .sent-field{background:#fff;border-color:#bdbdc1}
+.light .order-sent .sent-field input{color:#17171a}
+.light .order-sent .sent-save,.light .order-sent .sent-view{border-radius:40px;min-height:54px;font-weight:600}
+.light .order-sent .sent-save:disabled{background:#ececef;color:#68686e;opacity:1}
+.light .order-sent form p[role=alert]{color:#ad1630}
+@media(max-width:540px){
+  .light .fixed:has(>.mobile-dialog .order-sent){align-items:flex-end;padding:0}
+  .light .mobile-dialog:has(.order-sent){border-radius:28px 28px 0 0;max-width:100%;max-height:96dvh}
+  .light .mobile-dialog .order-sent{padding-bottom:calc(22px + env(safe-area-inset-bottom))}
+}
+@media(max-height:540px){
+  .light .mobile-dialog .order-sent{padding:15px 22px}
+  .light .order-sent .sent-badge{margin-bottom:12px;width:35px;height:35px}
+  .light .order-sent h2{font-size:23px}
+}
